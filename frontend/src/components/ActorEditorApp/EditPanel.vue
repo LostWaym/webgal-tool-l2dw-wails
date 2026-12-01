@@ -25,6 +25,7 @@ import {
 import { useActorEditorState, type ExportFormat } from '../../composables/useActorEditorState'
 import { useMessage } from '../../composables/useMessage'
 import EditRangeCard from '../ModelEditApp/EditRangeCard.vue'
+import NumberInput from '../common/NumberInput.vue'
 import SearchInput from '../common/SearchInput.vue'
 import MotionSampleModal from './MotionSampleModal.vue'
 import { filterBySearch } from '../../utils/searchUtils'
@@ -433,6 +434,7 @@ async function onOpenOutputDir() {
             <ul v-else class="params-tab__grid">
               <li v-for="p in filteredParams" :key="p.id" class="params-tab__item">
                 <EditRangeCard
+                  :context-key="store.selectedModelId ?? ''"
                   :name="p.id"
                   :min="p.min"
                   :max="p.max"
@@ -507,11 +509,11 @@ async function onOpenOutputDir() {
             <div class="export-field export-field--inline">
               <label class="export-field__sub">
                 <span>fade_in</span>
-                <input v-model.number="fadeIn" class="export-field__input export-field__input--small" type="number" min="0" />
+                <NumberInput v-model="fadeIn" plain :precision="null" :min="0" class="export-field__input export-field__input--small" />
               </label>
               <label class="export-field__sub">
                 <span>fade_out</span>
-                <input v-model.number="fadeOut" class="export-field__input export-field__input--small" type="number" min="0" />
+                <NumberInput v-model="fadeOut" plain :precision="null" :min="0" class="export-field__input export-field__input--small" />
               </label>
             </div>
 

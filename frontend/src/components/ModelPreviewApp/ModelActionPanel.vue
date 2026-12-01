@@ -1017,6 +1017,7 @@ function onLabelDragStart(axis: 'x' | 'y' | 'scaleX' | 'scaleY' | 'rotation', e:
               <div class="form-row form-row--pair">
                 <label title="左右拖动调整数值" @pointerdown="(e) => onLabelDragStart('x', e)">X</label>
                 <NumberInput
+                  :context-key="store.selectedId ?? ''"
                   :model-value="transformState.x"
                   :step="1"
                   :precision="2"
@@ -1024,6 +1025,7 @@ function onLabelDragStart(axis: 'x' | 'y' | 'scaleX' | 'scaleY' | 'rotation', e:
                 />
                 <label title="左右拖动调整数值" @pointerdown="(e) => onLabelDragStart('y', e)">Y</label>
                 <NumberInput
+                  :context-key="store.selectedId ?? ''"
                   :model-value="transformState.y"
                   :step="1"
                   :precision="2"
@@ -1035,6 +1037,7 @@ function onLabelDragStart(axis: 'x' | 'y' | 'scaleX' | 'scaleY' | 'rotation', e:
               <div class="form-row form-row--pair">
                 <label title="左右拖动调整数值" @pointerdown="(e) => onLabelDragStart('scaleX', e)">{{ store.selectedId === SpecialId.Camera ? '缩放' : '缩X' }}</label>
                 <NumberInput
+                  :context-key="store.selectedId ?? ''"
                   :model-value="transformState.scale.x"
                   :step="0.01"
                   :min="store.selectedId === SpecialId.Camera ? MIN_CAMERA_SCALE : 0.01"
@@ -1045,6 +1048,7 @@ function onLabelDragStart(axis: 'x' | 'y' | 'scaleX' | 'scaleY' | 'rotation', e:
                 <label v-if="store.selectedId !== SpecialId.Camera" title="左右拖动调整数值" @pointerdown="(e) => onLabelDragStart('scaleY', e)">缩Y</label>
                 <NumberInput
                   v-if="store.selectedId !== SpecialId.Camera"
+                  :context-key="store.selectedId ?? ''"
                   :model-value="transformState.scale.y"
                   :step="0.01"
                   :min="0.01"
@@ -1058,6 +1062,7 @@ function onLabelDragStart(axis: 'x' | 'y' | 'scaleX' | 'scaleY' | 'rotation', e:
               <div class="form-row">
                 <label title="左右拖动调整数值" @pointerdown="(e) => onLabelDragStart('rotation', e)">旋转</label>
                 <NumberInput
+                  :context-key="store.selectedId ?? ''"
                   :model-value="transformState.rotation"
                   :step="1"
                   :precision="2"
@@ -1135,6 +1140,7 @@ function onLabelDragStart(axis: 'x' | 'y' | 'scaleX' | 'scaleY' | 'rotation', e:
                   <template v-else-if="item.colorPicker">
                     <label class="form-row__color-label">{{ item.label }}</label>
                     <ColorPicker
+                      :key="store.selectedId ?? ''"
                       :color="colorForKey(item.colorPicker)"
                       @update:color="(c: RGBColor) => setColorForKey(item.colorPicker!, c)"
                       @open-modal="openColorModal(item.colorPicker!)"
@@ -1147,6 +1153,7 @@ function onLabelDragStart(axis: 'x' | 'y' | 'scaleX' | 'scaleY' | 'rotation', e:
                       @pointerdown="(e) => onFilterLabelPointerDown(item, e)"
                     >{{ item.label }}</label>
                     <NumberInput
+                      :context-key="store.selectedId ?? ''"
                       :model-value="filterState[item.key as keyof FilterState] as number"
                       :step="item.step ?? 1"
                       :min="item.min"
@@ -1194,7 +1201,7 @@ function onLabelDragStart(axis: 'x' | 'y' | 'scaleX' | 'scaleY' | 'rotation', e:
             <li v-for="field in focusFields" :key="field.key" class="list-item list-item--row">
               <div class="form-row">
                 <label title="左右拖动调整数值" @pointerdown="numberDrag.start($event, { ...field, value: focusState[field.key], update: v => onFocusInput(field.key, v) })">{{ field.label }}</label>
-                <NumberInput v-bind="field" :model-value="focusState[field.key]" @update:model-value="onFocusInput(field.key, $event)" />
+                <NumberInput v-bind="field" :context-key="store.selectedId ?? ''" :model-value="focusState[field.key]" @update:model-value="onFocusInput(field.key, $event)" />
               </div>
             </li>
             <li class="list-item list-item--row">
@@ -1243,7 +1250,7 @@ function onLabelDragStart(axis: 'x' | 'y' | 'scaleX' | 'scaleY' | 'rotation', e:
             <li v-for="field in blinkFields" :key="field.key" class="list-item list-item--row">
               <div class="form-row">
                 <label title="左右拖动调整数值" @pointerdown="numberDrag.start($event, { ...field, value: blinkState[field.key], update: v => onBlinkInput(field.key, v) })">{{ field.label }}</label>
-                <NumberInput v-bind="field" :model-value="blinkState[field.key]" @update:model-value="onBlinkInput(field.key, $event)" />
+                <NumberInput v-bind="field" :context-key="store.selectedId ?? ''" :model-value="blinkState[field.key]" @update:model-value="onBlinkInput(field.key, $event)" />
               </div>
             </li>
             <li class="list-item list-item--row">
@@ -1318,7 +1325,7 @@ function onLabelDragStart(axis: 'x' | 'y' | 'scaleX' | 'scaleY' | 'rotation', e:
           <div v-for="(row, index) in boundsRows" :key="index" class="bounds-row">
             <template v-for="field in row" :key="field.index">
               <label class="bounds-row__name" title="左右拖动调整数值" @pointerdown="numberDrag.start($event, { ...coordinateField, value: store.selectedModel?.wmdlConfig?.bounds?.[field.index] ?? 0, update: v => onFigureBoundsChange(field.index, v) })">{{ field.label }}</label>
-              <NumberInput v-bind="coordinateField" :model-value="store.selectedModel.wmdlConfig?.bounds?.[field.index] ?? 0" @update:model-value="onFigureBoundsChange(field.index, $event)" />
+              <NumberInput v-bind="coordinateField" :context-key="store.selectedId ?? ''" :model-value="store.selectedModel.wmdlConfig?.bounds?.[field.index] ?? 0" @update:model-value="onFigureBoundsChange(field.index, $event)" />
             </template>
           </div>
         </div>
@@ -1367,7 +1374,7 @@ function onLabelDragStart(axis: 'x' | 'y' | 'scaleX' | 'scaleY' | 'rotation', e:
         <!-- 锚点坐标 -->
         <div v-for="axis in anchorAxes" :key="axis" class="info-row">
           <label class="info-label number-drag-label" title="左右拖动调整数值" @pointerdown="numberDrag.start($event, { ...coordinateField, value: store.selectedFigureGroup?.[axis] ?? 0, update: v => onFigureGroupCenterChange(axis, v) })">锚点 {{ axis.toUpperCase() }}</label>
-          <NumberInput v-bind="coordinateField" :model-value="store.selectedFigureGroup[axis]" @update:model-value="onFigureGroupCenterChange(axis, $event)" />
+          <NumberInput v-bind="coordinateField" :context-key="store.selectedId ?? ''" :model-value="store.selectedFigureGroup[axis]" @update:model-value="onFigureGroupCenterChange(axis, $event)" />
         </div>
 
         <!-- 是否包括背景 / 全部立绘 -->

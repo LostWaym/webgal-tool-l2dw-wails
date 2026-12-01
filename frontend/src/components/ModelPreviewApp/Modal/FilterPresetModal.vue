@@ -12,6 +12,7 @@ import { useMessage } from '../../../composables/useMessage'
 import { FILTER_GROUPS, type FilterItemSpec, type FilterGroupSpec } from '../../../utils/consts'
 import ColorPicker, { type RGBColor } from '../../common/ColorPicker.vue'
 import Live2dPreview from '../../common/Live2dPreview.vue'
+import NumberInput from '../../common/NumberInput.vue'
 
 /**
  * 滤镜预设管理模态。
@@ -300,6 +301,7 @@ function onApplyToModel() {
                       <template v-else-if="item.colorPicker">
                         <label class="form-row__color-label">{{ item.label }}</label>
                         <ColorPicker
+                          :key="state.selectedFilename ?? ''"
                           :color="colorFor(item.colorPicker.rKey, item.colorPicker.gKey, item.colorPicker.bKey)"
                           :picker-style="{ width: '200px' }"
                           @update:color="(c: RGBColor) => setColorFor(item.colorPicker!.rKey, item.colorPicker!.gKey, item.colorPicker!.bKey, c)"
@@ -307,14 +309,15 @@ function onApplyToModel() {
                       </template>
                       <template v-else>
                         <label>{{ item.label }}</label>
-                        <input
-                          :value="numVal(item.key as string)"
-                          type="number"
+                        <NumberInput
+                          :model-value="numVal(item.key as string)"
+                          plain :precision="null"
+                          :context-key="state.selectedFilename ?? ''"
                           class="form-input"
-                          :step="item.step ?? 'any'"
+                          :step="item.step ?? 1"
                           :min="item.min"
                           :max="item.max"
-                          @input="(e: any) => setNumVal(item.key as string, Number(e.target.value))"
+                          @update:model-value="setNumVal(item.key as string, $event)"
                         />
                       </template>
                     </div>

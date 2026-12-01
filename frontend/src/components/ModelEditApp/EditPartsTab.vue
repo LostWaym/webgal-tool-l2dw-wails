@@ -241,6 +241,7 @@ onBeforeUnmount(() => {
         <ul v-else class="card-list">
           <li v-for="p in filteredParts" :key="p.id" class="card-item">
             <EditRangeCard
+              :context-key="store.selectedModelId ?? ''"
               :name="p.name"
               :min="PART_MIN"
               :max="PART_MAX"

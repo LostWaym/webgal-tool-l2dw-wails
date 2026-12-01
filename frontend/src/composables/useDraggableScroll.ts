@@ -169,6 +169,9 @@ export function useDraggableScroll(options: DraggableScrollOptions = {}) {
         hasDragged = false
         stopInertia()
         clearClickCapture()
+        const target = e.target
+        if (e.defaultPrevented || (target instanceof Element &&
+          target.closest('input, textarea, select, button, [contenteditable]:not([contenteditable="false"]), [role="combobox"]'))) return
         document.addEventListener('click', onClickCapture, { capture: true, once: true })
         startPos.x = e.clientX
         startPos.y = e.clientY

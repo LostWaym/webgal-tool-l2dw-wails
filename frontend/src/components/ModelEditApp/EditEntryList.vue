@@ -89,7 +89,6 @@ async function rename(item: { name: string; path: string }) {
   editingName.value = item.name
   await nextTick()
   input.value?.[0]?.focus()
-  input.value?.[0]?.select()
 }
 function commit() {
   const item = editing.value
@@ -101,6 +100,14 @@ function commit() {
     message.warning(String(error))
     void nextTick(() => input.value?.[0]?.focus())
   }
+}
+function onRenameKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Enter' && event.key !== 'Escape') return
+  event.stopPropagation()
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  if (event.key === 'Enter') commit()
+  else editing.value = null
 }
 function remove(item: { name: string; path: string }) {
   if (props.kind === 'motion') store.removeMotion(item.name, item.path)
@@ -124,7 +131,7 @@ function remove(item: { name: string; path: string }) {
           @click="!editing && play(item)" @dblclick="rename(item)">
           <input v-if="editing === item" ref="input" v-model="editingName" class="entry-input" aria-label="条目名称"
             @click.stop @mousedown.stop @pointerdown.stop @dblclick.stop
-            @keydown.enter.stop.prevent="commit" @keydown.esc.stop.prevent="editing = null" @blur="commit" />
+            @keydown="onRenameKeydown" @blur="commit" />
           <template v-else>
             <span v-if="missingModels.get(item.name)?.length" class="entry-warning" tabindex="0" role="img" title=""
               :aria-label="warningText(item.name)"

@@ -5,6 +5,7 @@
  */
 import { computed, ref, watch } from 'vue'
 import ThemeSelect from '../common/ThemeSelect.vue'
+import NumberInput from '../common/NumberInput.vue'
 import { choosePath } from '../../utils/fileDialog'
 import { useMotionGifRenderModal, type GifSizeMode } from '../../composables/useMotionGifRenderModal'
 import { useMotionEditorStore } from '../../stores/motionEditor'
@@ -53,12 +54,6 @@ const repeatOptions = [
   { value: 3, label: '循环 3 次' },
 ]
 const colorOptions = [256, 128, 64, 32].map(value => ({ value, label: String(value) }))
-
-function clampFrame(text: string, fallback: number): number {
-  const n = Math.round(Number(text))
-  if (!Number.isFinite(n)) return fallback
-  return Math.max(0, Math.min(durationFrames.value - 1, n))
-}
 
 const rendering = ref(false)
 let abortFlag = false
@@ -161,12 +156,12 @@ function onAbort() {
           <section class="mgr-modal__body">
             <div class="mgr-field">
               <span class="mgr-field__label">输出 fps</span>
-              <input
-                v-model.number="state.outFps"
-                type="number"
+              <NumberInput
+                v-model="state.outFps"
+                plain :precision="null"
                 class="mgr-field__input"
-                min="1"
-                max="60"
+                :min="1"
+                :max="60"
                 :disabled="state.rendering"
               />
               <span class="mgr-field__hint">动画 {{ animFps }}fps → 步长 {{ (animFps / Math.max(1, state.outFps)).toFixed(2) }} 帧</span>
@@ -174,20 +169,20 @@ function onAbort() {
 
             <div class="mgr-field">
               <span class="mgr-field__label">帧范围</span>
-              <input
-                v-model.number="state.startFrame"
-                type="number"
+              <NumberInput
+                v-model="state.startFrame"
+                plain integer :precision="0"
                 class="mgr-field__input mgr-field__input--narrow"
-                min="0"
+                :min="0"
                 :max="durationFrames - 1"
                 :disabled="state.rendering"
               />
               <span class="mgr-field__dash">~</span>
-              <input
-                v-model.number="state.endFrame"
-                type="number"
+              <NumberInput
+                v-model="state.endFrame"
+                plain integer :precision="0"
                 class="mgr-field__input mgr-field__input--narrow"
-                min="0"
+                :min="0"
                 :max="durationFrames - 1"
                 :disabled="state.rendering"
               />
@@ -209,22 +204,22 @@ function onAbort() {
                   {{ opt.label }}
                 </button>
               </div>
-              <input
+              <NumberInput
                 v-if="state.sizeMode === 'scale'"
-                v-model.number="state.scale"
-                type="number"
+                v-model="state.scale"
+                plain :precision="null"
                 class="mgr-field__input mgr-field__input--narrow"
-                min="0.1"
-                max="4"
-                step="0.1"
+                :min="0.1"
+                :max="4"
+                :step="0.1"
                 :disabled="state.rendering"
               />
-              <input
+              <NumberInput
                 v-else
-                v-model.number="state.fixedWidth"
-                type="number"
+                v-model="state.fixedWidth"
+                plain integer :precision="0"
                 class="mgr-field__input mgr-field__input--narrow"
-                min="16"
+                :min="16"
                 :disabled="state.rendering"
               />
               <span class="mgr-field__hint">{{ state.sizeMode === 'scale' ? '倍' : 'px' }}</span>

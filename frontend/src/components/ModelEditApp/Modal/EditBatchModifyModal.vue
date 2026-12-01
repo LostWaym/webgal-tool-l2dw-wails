@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NumberInput from '../../common/NumberInput.vue'
 import { computed, ref, watch } from 'vue'
 import ThemeSelect from '../../common/ThemeSelect.vue'
 import { choosePath } from '../../../utils/fileDialog'
@@ -338,10 +339,10 @@ function onClose() {
               </datalist>
               <label v-if="showParamValue" class="config-field">
                 <span>参数值</span>
-                <input
-                  v-model.number="paramValue"
-                  type="number"
-                  step="0.01"
+                <NumberInput
+                  v-model="paramValue"
+                  plain :precision="null"
+                  :step="0.01"
                   class="mini-input"
                 />
               </label>

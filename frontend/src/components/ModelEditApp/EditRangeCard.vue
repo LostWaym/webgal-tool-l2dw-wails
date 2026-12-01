@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import NumberInput from '../common/NumberInput.vue'
 import type { ParamCalc } from '../../stores/wmdlTypes'
 
 /**
@@ -10,10 +11,7 @@ import type { ParamCalc } from '../../stores/wmdlTypes'
  *   - 中部：进度条
  *       左：最小值   中：当前值（单击可输入）   右：最大值
  *   - 拖动进度条区域：横向拖动改变当前值（实时 emit）
- *   - 单击中心值：进入 <input> 数值输入态
- *       Enter → clamp([min, max]) → emit
- *       Esc   → 退出输入态
- *       blur  → 退出输入态
+ *   - 中心值以文本编辑，有效数值实时 emit
  *
  * 通过 v-model 暴露当前值；父组件负责把更新写回 Live2D coreModel。
  */
@@ -34,6 +32,7 @@ const props = withDefaults(
     max: number
     modelValue: number
     precision?: number
+    contextKey?: string | number
     /** 是否显示持续性高亮（如用户已设置 override）。与拖动时的 is-dragging 高亮独立。 */
     highlight?: boolean
     /** 是否在卡片标题右侧显示"重置"按钮。 */
@@ -62,11 +61,8 @@ const emit = defineEmits<{
 }>()
 
 const trackEl = ref<HTMLDivElement | null>(null)
-const inputEl = ref<HTMLInputElement | null>(null)
 
 const isDragging = ref(false)
-const isEditing = ref(false)
-const editingText = ref('')
 
 let dragPointerId = -1
 let dragStartX = 0
@@ -100,8 +96,6 @@ const fillRatio = computed(() => {
 
 function onPointerDown(e: PointerEvent) {
   if (props.disabled) return
-  // 进入输入态时让 input 自身处理点击，避免触发拖拽
-  if (isEditing.value) return
   e.preventDefault()
   isDragging.value = true
   dragPointerId = e.pointerId
@@ -133,28 +127,6 @@ function onPointerUp(e: PointerEvent) {
   dragPointerId = -1
 }
 
-async function startEdit() {
-  if (props.disabled) return
-  if (isDragging.value) return
-  isEditing.value = true
-  editingText.value = format(props.modelValue)
-  await nextTick()
-  inputEl.value?.focus()
-  inputEl.value?.select()
-}
-
-function commitEdit() {
-  if (!isEditing.value) return
-  isEditing.value = false
-  const num = Number(editingText.value)
-  if (Number.isFinite(num)) {
-    emit('update:modelValue', clamp(num, props.min, props.max))
-  }
-}
-
-function cancelEdit() {
-  isEditing.value = false
-}
 function stopDrag() {
   if (dragPointerId !== -1 && trackEl.value?.hasPointerCapture(dragPointerId)) {
     trackEl.value.releasePointerCapture(dragPointerId)
@@ -219,22 +191,21 @@ onBeforeUnmount(() => {
 
     <div class="range-card__values">
       <span class="value-label value-label--min">{{ format(min) }}</span>
-      <span v-if="!isEditing" class="value-label value-label--cur" @click="startEdit">
-        {{ format(modelValue) }}
-      </span>
-      <input
-        v-else
-        ref="inputEl"
-        v-model="editingText"
+      <NumberInput
+        plain
+        :model-value="modelValue"
+        :min="min"
+        :max="max"
+        :precision="precision"
+        :disabled="disabled"
+        :context-key="contextKey ?? name"
+        :aria-label="name"
         class="value-input"
-        type="number"
         @click.stop
         @mousedown.stop
         @pointerdown.stop
         :step="Math.pow(10, -precision)"
-        @keydown.enter.prevent="commitEdit"
-        @keydown.esc.prevent="cancelEdit"
-        @blur="commitEdit"
+        @update:model-value="emit('update:modelValue', $event)"
       />
       <span class="value-label value-label--max">{{ format(max) }}</span>
     </div>
@@ -441,19 +412,7 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
 }
 
-.value-label--cur {
-  flex: 1 1 auto;
-  text-align: center;
-  color: var(--ui-text);
-  background: var(--ui-field-fill);
-  border: 1px solid var(--ui-line);
-  border-radius: 3px;
-  padding: 2px 4px;
-  cursor: text;
-  font-weight: 500;
-}
-
-.value-label--cur:hover {
+.value-input:hover, .value-input:focus {
   border-color: var(--ui-link);
 }
 
@@ -461,10 +420,11 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
   background: var(--ui-field-fill);
   color: var(--ui-text);
-  border: 1px solid var(--ui-link);
+  border: 1px solid var(--ui-line);
   border-radius: 3px;
   padding: 2px 4px;
   font-size: 11px;
+  font-weight: 500;
   font-family: ui-monospace, SFMono-Regular, monospace;
   text-align: center;
   outline: none;

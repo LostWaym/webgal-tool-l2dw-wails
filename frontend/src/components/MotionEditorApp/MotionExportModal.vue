@@ -4,6 +4,7 @@
  * 确认后弹出保存对话框选择路径，调用 WriteTextFile 写出。
  */
 import { computed, ref, watch } from 'vue'
+import NumberInput from '../common/NumberInput.vue'
 import { choosePath } from '../../utils/fileDialog'
 import { useMotionExportModal, type MotionExportFormat } from '../../composables/useMotionExportModal'
 import { useMotionEditorStore } from '../../stores/motionEditor'
@@ -16,8 +17,8 @@ const store = useMotionEditorStore()
 const msg = useMessage()
 
 const nameText = ref('untitled')
-const fadeInText = ref('0')
-const fadeOutText = ref('1000')
+const fadeInMs = ref(1000)
+const fadeOutMs = ref(1000)
 const minify = ref(false)
 
 watch(
@@ -25,8 +26,8 @@ watch(
   (v) => {
     if (v) {
       nameText.value = store.lanim.name || 'untitled'
-      fadeInText.value = '1000'
-      fadeOutText.value = '1000'
+      fadeInMs.value = 1000
+      fadeOutMs.value = 1000
       minify.value = false
     }
   },
@@ -61,30 +62,17 @@ const trackCount = computed(() => {
 
 const exporting = ref(false)
 
-function parseFade(text: string, label: string): number | null {
-  const n = Number(text)
-  if (!Number.isFinite(n) || n < 0) {
-    msg.warning(`${label}必须是不小于 0 的数字（毫秒）`)
-    return null
-  }
-  return Math.round(n)
-}
-
 async function onConfirm() {
   if (exporting.value) return
   if (!trackCount.value) {
     msg.warning('没有可导出的轨道（至少要有一条含关键帧的轨道）')
     return
   }
-  const fadeInMs = parseFade(fadeInText.value, '淡入时长')
-  if (fadeInMs === null) return
-  const fadeOutMs = parseFade(fadeOutText.value, '淡出时长')
-  if (fadeOutMs === null) return
-
+  const fades = { fadeInMs: fadeInMs.value, fadeOutMs: fadeOutMs.value }
   const content =
     state.format === 'mtn'
-      ? buildMtn(store.lanim, { fadeInMs, fadeOutMs }, store.composerDefOf)
-      : buildMotion3Json(store.lanim, { fadeInMs, fadeOutMs, minify: minify.value }, store.composerDefOf)
+      ? buildMtn(store.lanim, fades, store.composerDefOf)
+      : buildMotion3Json(store.lanim, { ...fades, minify: minify.value }, store.composerDefOf)
 
   exporting.value = true
   try {
@@ -114,7 +102,7 @@ async function onConfirm() {
           <section class="mex-modal__body">
             <label class="mex-field">
               <span class="mex-field__label">动作名称</span>
-              <input v-model="nameText" type="text" class="mex-field__input" @keyup.enter="onConfirm" />
+              <input v-model="nameText" type="text" class="mex-field__input" @keydown.enter="!$event.isComposing && onConfirm()" />
             </label>
 
             <div class="mex-field">
@@ -136,11 +124,11 @@ async function onConfirm() {
 
             <div class="mex-field">
               <span class="mex-field__label">淡入 (ms)</span>
-              <input v-model="fadeInText" type="text" class="mex-field__input" />
+              <NumberInput v-model="fadeInMs" plain :precision="0" :min="0" class="mex-field__input" />
             </div>
             <div class="mex-field">
               <span class="mex-field__label">淡出 (ms)</span>
-              <input v-model="fadeOutText" type="text" class="mex-field__input" />
+              <NumberInput v-model="fadeOutMs" plain :precision="0" :min="0" class="mex-field__input" />
             </div>
 
             <label v-if="state.format === 'motion3'" class="mex-check">

@@ -6,7 +6,8 @@
  * 点「应用」时若新时长会截断已有超出范围的关键帧，
  * 弹二次确认提示丢失数量，确认后才真正写入 store。
  */
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import NumberInput from '../common/NumberInput.vue'
 import { useFrameSettingsModal } from '../../composables/useFrameSettingsModal'
 import { useMotionEditorStore } from '../../stores/motionEditor'
 import { useMessage } from '../../composables/useMessage'
@@ -15,50 +16,32 @@ const { state, close } = useFrameSettingsModal()
 const store = useMotionEditorStore()
 const msg = useMessage()
 
-const fpsText = ref('60')
-const durationText = ref('180')
+const fpsNum = ref(60)
+const durationNum = ref(180)
 
 watch(
   () => state.visible,
   (v) => {
     if (v) {
-      fpsText.value = String(store.lanim.fps)
-      durationText.value = String(store.lanim.durationFrames)
-      refreshPreview()
+      fpsNum.value = store.lanim.fps
+      durationNum.value = store.lanim.durationFrames
     }
   },
 )
 
-const fpsNum = ref(0)
-const durationNum = ref(0)
-
 function parseInputs(): boolean {
-  const fps = Number(fpsText.value)
-  const dur = Number(durationText.value)
-  if (!Number.isFinite(fps) || fps < 1 || Math.round(fps) !== fps) {
+  if (!Number.isInteger(fpsNum.value) || fpsNum.value < 1) {
     msg.warning('帧率必须是不小于 1 的整数')
     return false
   }
-  if (!Number.isFinite(dur) || dur < 1 || Math.round(dur) !== dur) {
+  if (!Number.isInteger(durationNum.value) || durationNum.value < 1) {
     msg.warning('时长（帧）必须是不小于 1 的整数')
     return false
   }
-  fpsNum.value = fps
-  durationNum.value = dur
   return true
 }
 
-const previewTime = ref('')
-
-function refreshPreview() {
-  const fps = Number(fpsText.value)
-  const dur = Number(durationText.value)
-  if (Number.isFinite(fps) && fps > 0 && Number.isFinite(dur) && dur >= 0) {
-    previewTime.value = (dur / fps).toFixed(2)
-  } else {
-    previewTime.value = '--'
-  }
-}
+const previewTime = computed(() => (durationNum.value / fpsNum.value).toFixed(2))
 
 function onApply() {
   if (!parseInputs()) return
@@ -99,11 +82,11 @@ function onApply() {
           <section class="frame-modal__body">
             <label class="frame-field">
               <span class="frame-field__label">帧率 (fps)</span>
-              <input v-model="fpsText" type="text" class="frame-field__input" @input="refreshPreview" @keyup.enter="onApply" />
+              <NumberInput v-model="fpsNum" plain integer reject-overflow :precision="0" :min="1" class="frame-field__input" />
             </label>
             <label class="frame-field">
               <span class="frame-field__label">时长 (帧)</span>
-              <input v-model="durationText" type="text" class="frame-field__input" @input="refreshPreview" @keyup.enter="onApply" />
+              <NumberInput v-model="durationNum" plain integer reject-overflow :precision="0" :min="1" class="frame-field__input" />
             </label>
             <div class="frame-preview">
               对应时长：<b>{{ previewTime }}</b> 秒

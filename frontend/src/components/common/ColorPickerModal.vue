@@ -83,6 +83,7 @@ function parseColor(raw: string): RGBColor | null {
     if (parts.length !== 3) return null
     const nums = parts.map((p) => {
       const low = p.toLowerCase()
+      if (!/^(?:0x[0-9a-f]+|\d+)$/i.test(low)) return NaN
       if (low.startsWith('0x')) return parseInt(low.slice(2), 16)
       return parseInt(low, 10)
     })
@@ -110,6 +111,7 @@ function onClose() {
 }
 
 function onKeydown(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return
   if (e.key === 'Enter') {
     e.preventDefault()
     onConfirm()

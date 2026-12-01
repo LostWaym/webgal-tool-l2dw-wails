@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NumberInput from '../common/NumberInput.vue'
 import { computed, ref } from 'vue'
 import { choosePath } from '../../utils/fileDialog'
 import { useWmdlModelEditorStore, type WmdlModelItem } from '../../stores/wmdlModelEditor'
@@ -169,9 +170,7 @@ function generateTransformTemplate() {
   store.updateConfig({ transformTemplate: 'setTransform:%me% -target=%name% -duration=750 -writeDefault;' })
 }
 
-function updateBound(index: 0 | 1 | 2 | 3, v: string) {
-  const num = Number(v)
-  if (Number.isNaN(num)) return
+function updateBound(index: 0 | 1 | 2 | 3, num: number) {
   const next: [number, number, number, number] = [...store.currentWmdl.live2dBounds]
   next[index] = num
   store.updateConfig({ live2dBounds: next })
@@ -187,15 +186,11 @@ async function onChangeModelPath(id: string) {
   try { await store.changeModelPath(id) } catch (error) { message.error(`更改路径失败：${error}`) }
 }
 
-function updateOffsetX(model: WmdlModelItem, v: string) {
-  const num = Number(v)
-  if (Number.isNaN(num)) return
+function updateOffsetX(model: WmdlModelItem, num: number) {
   store.updateModelOffset(model.id, num, model.offsetY)
 }
 
-function updateOffsetY(model: WmdlModelItem, v: string) {
-  const num = Number(v)
-  if (Number.isNaN(num)) return
+function updateOffsetY(model: WmdlModelItem, num: number) {
   store.updateModelOffset(model.id, model.offsetX, num)
 }
 
@@ -301,13 +296,14 @@ const fileName = computed(() => {
       <div class="field">
         <span class="field__label">live2dBounds [x, y, w, h]</span>
         <div class="bounds-row">
-          <input
+          <NumberInput
             v-for="i in 4"
             :key="i"
             class="field__input field__input--num"
-            type="number"
-            :value="store.currentWmdl.live2dBounds[i - 1]"
-            @input="updateBound((i - 1) as 0 | 1 | 2 | 3, ($event.target as HTMLInputElement).value)"
+            plain :precision="null"
+            :context-key="store.currentWmdl.wmdlFilePath"
+            :model-value="store.currentWmdl.live2dBounds[i - 1]"
+            @update:model-value="updateBound((i - 1) as 0 | 1 | 2 | 3, $event)"
           />
         </div>
       </div>
@@ -339,11 +335,11 @@ const fileName = computed(() => {
                 @click.stop
                 @mousedown.stop
               >offsetX</span>
-              <input
+              <NumberInput
                 class="field__input field__input--num"
-                type="number"
-                :value="m.offsetX"
-                @input="updateOffsetX(m, ($event.target as HTMLInputElement).value)"
+                plain :precision="null" :step="0.1"
+                :model-value="m.offsetX"
+                @update:model-value="updateOffsetX(m, $event)"
                 @click.stop
               />
             </label>
@@ -354,11 +350,11 @@ const fileName = computed(() => {
                 @click.stop
                 @mousedown.stop
               >offsetY</span>
-              <input
+              <NumberInput
                 class="field__input field__input--num"
-                type="number"
-                :value="m.offsetY"
-                @input="updateOffsetY(m, ($event.target as HTMLInputElement).value)"
+                plain :precision="null" :step="0.1"
+                :model-value="m.offsetY"
+                @update:model-value="updateOffsetY(m, $event)"
                 @click.stop
               />
             </label>

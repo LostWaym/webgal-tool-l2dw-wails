@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import ThemeSelect from '../../common/ThemeSelect.vue'
+import NumberInput from '../../common/NumberInput.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useMessage } from '../../../composables/useMessage'
 import { useModelStore } from '../../../stores/previewStore'
 import { choosePreviewGuides, exportPreviewGuides } from '../../../utils/previewGuideFile'
-import { isPreviewGuide, mergePreviewGuides, previewGuideRange, type GuideAxis, type PreviewGuide } from '../../../utils/previewGuides'
+import { mergePreviewGuides, previewGuideRange, type GuideAxis, type PreviewGuide } from '../../../utils/previewGuides'
 
 const props = defineProps<{ visible: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -54,7 +55,6 @@ async function focusGuide(guide: PreviewGuide) {
   await nextTick()
   const input = modal.value?.querySelector<HTMLInputElement>(`[data-guide-row="${key}"]`)
   input?.focus()
-  input?.select()
 }
 
 async function addGuide(axis: GuideAxis, guides: readonly PreviewGuide[]) {
@@ -73,29 +73,10 @@ async function addGuide(axis: GuideAxis, guides: readonly PreviewGuide[]) {
   await focusGuide(store.guides[store.guides.length - 1])
 }
 
-function commitPosition(guide: PreviewGuide, event: FocusEvent) {
-  const input = event.currentTarget as HTMLInputElement
-  const text = input.value.trim()
-  const position = text ? Number(text) : NaN
-  if (!busy.value && position !== guide.position) {
-    const updated = { axis: guide.axis, position }
-    if (!isPreviewGuide(updated)) {
-      const [min, max] = previewGuideRange(guide.axis)
-      msg.warning(`${guide.axis.toUpperCase()} 坐标须在 ${min} 到 ${max} 之间`)
-    } else if (!store.saveGuide(updated, guide)) {
-      msg.warning('同轴同坐标的游标已存在')
-    }
+function updatePosition(guide: PreviewGuide, position: number) {
+  if (!busy.value && position !== guide.position && !store.saveGuide({ axis: guide.axis, position }, guide)) {
+    msg.warning('同轴同坐标的游标已存在')
   }
-  input.value = String(guide.position)
-}
-
-function finishPosition(event: KeyboardEvent, original?: number) {
-  event.stopPropagation()
-  if (event.isComposing) return
-  event.preventDefault()
-  const input = event.currentTarget as HTMLInputElement
-  if (original !== undefined) input.value = String(original)
-  input.blur()
 }
 
 function clearAll() {
@@ -162,7 +143,7 @@ async function importFile() {
             <button type="button" class="danger clear" :disabled="busy || !store.guides.length" @click="clearAll">全部删除</button>
           </div>
 
-          <p class="muted guide-help">绿框中心为 0。修改坐标后，按回车或移开焦点即可生效。</p>
+          <p class="muted guide-help">绿框中心为 0。有效坐标实时生效，同轴坐标不可重复。</p>
           <div class="groups">
             <section v-for="group in groups" :key="group.axis" class="group">
               <div class="group-title">
@@ -173,10 +154,10 @@ async function importFile() {
               <p v-if="!group.guides.length" class="muted">暂无游标</p>
               <ul v-else class="group-list">
                 <li v-for="(guide, index) in group.guides" :key="rowKey(guide)">
-                  <input class="coordinate" type="text" inputmode="decimal" :value="guide.position"
+                  <NumberInput class="coordinate" plain reject-overflow :precision="null" :model-value="guide.position"
+                    :min="previewGuideRange(group.axis)[0]" :max="previewGuideRange(group.axis)[1]"
                     :data-guide-row="rowKey(guide)" :aria-label="`${group.label} ${index + 1} 坐标`" :disabled="busy"
-                    @blur="commitPosition(guide, $event)" @keydown.enter="finishPosition($event)"
-                    @keydown.esc="finishPosition($event, guide.position)">
+                    @update:model-value="updatePosition(guide, $event)" />
                   <button type="button" class="danger delete-guide" :disabled="busy" title="删除游标"
                     :aria-label="`删除 ${group.label} ${index + 1}`" @click="store.deleteGuide(guide)">
                     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"

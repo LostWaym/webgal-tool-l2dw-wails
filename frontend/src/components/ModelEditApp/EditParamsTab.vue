@@ -156,6 +156,7 @@ function onReset(id: string) {
         <ul v-else class="card-list">
           <li v-for="p in filteredParams" :key="p.id" class="card-item">
             <EditRangeCard
+              :context-key="store.selectedModelId ?? ''"
               :name="p.id"
               :badge="physicsIds.has(p.id) ? '物理' : undefined"
               :min="p.min"

@@ -208,7 +208,7 @@ function onCancel() {
               type="text"
               class="path-input"
               placeholder="选择文件夹路径…"
-              @keydown.enter.prevent="onRescan"
+              @keydown.enter="!$event.isComposing && onRescan()"
             />
             <button class="ui-button op-btn" :disabled="busy" @click="onPickFolder">打开文件夹</button>
             <button class="ui-button op-btn" :disabled="busy || !folder" @click="onRescan">重新扫描</button>

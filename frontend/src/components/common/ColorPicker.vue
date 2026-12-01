@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import NumberInput from './NumberInput.vue'
 import dropletIcon from '../../assets/icons/droplet.png'
 
 export interface RGBColor {
@@ -216,15 +217,11 @@ const hueIndicatorStyle = computed(() => {
 
 // ───────── 输入框 ─────────
 
-function rgbChange(part: 'r' | 'g' | 'b', raw: string) {
-  const n = clamp255(Number(raw))
-  if (Number.isNaN(n)) return
-  emit('update:color', { ...props.color, [part]: n })
+function rgbChange(part: 'r' | 'g' | 'b', value: number) {
+  emit('update:color', { ...props.color, [part]: clamp255(value) })
 }
 
-function hsvChange(part: 'h' | 's' | 'v', raw: string) {
-  const n = Number(raw)
-  if (Number.isNaN(n)) return
+function hsvChange(part: 'h' | 's' | 'v', n: number) {
   let hh = hsv.value.h
   let ss = hsv.value.s
   let vv = hsv.value.v
@@ -329,38 +326,29 @@ function onOpenModal() {
     <div v-if="mode === 'rgb'" class="cp-row cp-inputs">
       <label class="cp-input">
         <span class="cp-input__label">R</span>
-        <input
-          type="number"
-          min="0"
-          max="255"
-          step="1"
-          :value="color.r"
+        <NumberInput
+          plain :min="0" :max="255" :precision="0"
+          :model-value="color.r"
           :disabled="disabled"
-          @input="(e: any) => rgbChange('r', e.target.value)"
+          @update:model-value="rgbChange('r', $event)"
         />
       </label>
       <label class="cp-input">
         <span class="cp-input__label">G</span>
-        <input
-          type="number"
-          min="0"
-          max="255"
-          step="1"
-          :value="color.g"
+        <NumberInput
+          plain :min="0" :max="255" :precision="0"
+          :model-value="color.g"
           :disabled="disabled"
-          @input="(e: any) => rgbChange('g', e.target.value)"
+          @update:model-value="rgbChange('g', $event)"
         />
       </label>
       <label class="cp-input">
         <span class="cp-input__label">B</span>
-        <input
-          type="number"
-          min="0"
-          max="255"
-          step="1"
-          :value="color.b"
+        <NumberInput
+          plain :min="0" :max="255" :precision="0"
+          :model-value="color.b"
           :disabled="disabled"
-          @input="(e: any) => rgbChange('b', e.target.value)"
+          @update:model-value="rgbChange('b', $event)"
         />
       </label>
     </div>
@@ -368,38 +356,29 @@ function onOpenModal() {
     <div v-else class="cp-row cp-inputs">
       <label class="cp-input">
         <span class="cp-input__label">H</span>
-        <input
-          type="number"
-          min="0"
-          max="360"
-          step="1"
-          :value="hsv.h"
+        <NumberInput
+          plain :min="0" :max="360" :precision="0"
+          :model-value="hsv.h"
           :disabled="disabled"
-          @input="(e: any) => hsvChange('h', e.target.value)"
+          @update:model-value="hsvChange('h', $event)"
         />
       </label>
       <label class="cp-input">
         <span class="cp-input__label">S</span>
-        <input
-          type="number"
-          min="0"
-          max="100"
-          step="1"
-          :value="hsv.s"
+        <NumberInput
+          plain :min="0" :max="100" :precision="0"
+          :model-value="hsv.s"
           :disabled="disabled"
-          @input="(e: any) => hsvChange('s', e.target.value)"
+          @update:model-value="hsvChange('s', $event)"
         />
       </label>
       <label class="cp-input">
         <span class="cp-input__label">V</span>
-        <input
-          type="number"
-          min="0"
-          max="100"
-          step="1"
-          :value="hsv.v"
+        <NumberInput
+          plain :min="0" :max="100" :precision="0"
+          :model-value="hsv.v"
           :disabled="disabled"
-          @input="(e: any) => hsvChange('v', e.target.value)"
+          @update:model-value="hsvChange('v', $event)"
         />
       </label>
     </div>
@@ -625,13 +604,4 @@ function onOpenModal() {
   outline: none;
 }
 
-.cp-input input::-webkit-outer-spin-button,
-.cp-input input::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-.cp-input input[type='number'] {
-  -moz-appearance: textfield;
-}
 </style>

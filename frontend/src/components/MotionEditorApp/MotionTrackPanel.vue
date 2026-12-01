@@ -809,6 +809,7 @@ function onHeadDrag(dx: number) {
             :style="{ height: ROW_H + 'px' }"
           >
             <EditRangeCard
+              :context-key="`${wmdlStore.selectedModelId}:${store.playhead}`"
               :name="p.id"
               :min="p.min"
               :max="p.max"

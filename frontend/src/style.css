@@ -243,6 +243,7 @@ select, textarea, input:not([type='checkbox'], [type='radio'], [type='range'], [
   border-radius: var(--ui-radius-compact);
 }
 input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']), textarea {
+  user-select: text;
   background: var(--ui-field-fill);
   color: var(--ui-text);
 }

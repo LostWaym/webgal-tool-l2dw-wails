@@ -1917,9 +1917,9 @@ function attachDomHandlers() {
       return
     }
     // 点击 canvas 时移除输入框焦点，避免快捷键被拦截
-    if (document.activeElement instanceof HTMLInputElement ||
+    if (e.target === canvas && (document.activeElement instanceof HTMLInputElement ||
         document.activeElement instanceof HTMLTextAreaElement ||
-        (document.activeElement as HTMLElement)?.isContentEditable) {
+        (document.activeElement as HTMLElement)?.isContentEditable)) {
       ;(document.activeElement as HTMLElement).blur()
     }
 

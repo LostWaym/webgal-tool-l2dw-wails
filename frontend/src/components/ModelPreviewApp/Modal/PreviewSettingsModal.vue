@@ -195,7 +195,7 @@ h2 { flex: 1; margin: 0; font-size: 16px; }
 .settings-content :deep(.number-input) { display: inline-block; flex: 0 1 160px; width: 160px; max-width: 100%; line-height: 1.4; vertical-align: middle; border-radius: var(--ui-radius-control); }
 .settings-content > :deep(.number-input) { display: block; margin-top: 8px; }
 .settings-content :deep(.number-input:focus-visible) { outline: 1px solid var(--ui-link); outline-offset: -2px; }
-.settings-content :deep(.number-input--editing) { border-color: var(--ui-link); background: var(--ui-well); }
+.settings-content :deep(.number-input:focus) { border-color: var(--ui-link); background: var(--ui-well); }
 label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 p { margin: 10px 0 0; color: var(--ui-muted); font-size: 13px; line-height: 1.6; }
 button { border: 1px solid var(--ui-control-line); border-radius: var(--ui-radius-control); padding: 8px 13px; color: inherit; background: var(--ui-control-fill); cursor: pointer; }

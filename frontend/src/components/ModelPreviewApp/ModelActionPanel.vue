@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Live2DModel } from 'pixi-live2d-display-webgal'
 import * as PIXI from 'pixi.js'
-import { useModelStore, DEFAULT_TRANSFORM_STATE } from '../../stores/previewStore'
+import { useModelStore, createDefaultTransformState } from '../../stores/previewStore'
 import type { TransformState, FilterState, FocusState, BlinkState } from '../../stores/previewStore'
 import { DEFAULT_FILTER_STATE } from '../../stores/previewStore'
 import {
@@ -143,7 +143,7 @@ watch([() => folders.settings.enabled, () => folders.settings.separator], () => 
 const transformState = computed<TransformState>(
   () => {
     const id = store.selectedId
-    if (!id) return { ...DEFAULT_TRANSFORM_STATE }
+    if (!id) return createDefaultTransformState()
     return store.getTransformState(id)
   },
 )

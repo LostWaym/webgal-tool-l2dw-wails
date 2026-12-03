@@ -2,7 +2,7 @@ import { ReadTextFile, WriteTextFile, PickPreviewProjectFile, SavePreviewProject
 import { choosePath } from './fileDialog'
 import { pathCombine, pathDirname, pathRelative } from '../path_utils'
 import { buildInMemoryWmdlConfig, buildModelItem, deepClone as copy, parseWmdlJson } from './wmdlUtils'
-import { DEFAULT_TRANSFORM_STATE, useModelStore } from '../stores/previewStore'
+import { createDefaultTransformState, useModelStore } from '../stores/previewStore'
 import { previewRuntime } from './runtimeRegistry'
 import { SpecialId } from '../live2d/specialIds'
 import { isPreviewGuide, mergePreviewGuides, type PreviewGuide } from './previewGuides'
@@ -152,7 +152,7 @@ export async function applyPreviewProject(store: Store, project: PreviewProject,
   store.$reset()
   store.cameraFrameVisible = cameraFrameVisible
   store.$patch({ models, figureGroups: copy(project.figureGroups).map(g => ({ ...g, applyCameraToStageCopy: g.applyCameraToStageCopy ?? false })), backgroundUrl: project.background.path ? absolute(base, project.background.path) : null, bgState: copy(project.background.state), bgFilterState: copy(project.background.filter), bgTemplate: project.background.template, bgTransformTemplate: project.background.transformTemplate, stageState: copy(project.stage.state), stageFilterState: copy(project.stage.filter), stageTransformTemplate: project.stage.transformTemplate, transformSnapshots: copy(project.snapshots), imageFigureTemplate: project.imageTemplates.figure, imageTransformTemplate: project.imageTemplates.transform, figureFilterStates: copy(project.filters), figureFocusStates: copy(project.focus), figureBlinkStates: copy(project.blink) })
-  store.cameraState = copy(project.camera ?? DEFAULT_TRANSFORM_STATE)
+  store.cameraState = project.camera ? copy(project.camera) : createDefaultTransformState()
   store.guides = mergePreviewGuides([], copy(project.guides ?? []))
   const camera = previewRuntime.specialContainers.get(SpecialId.Camera)
   if (camera) {

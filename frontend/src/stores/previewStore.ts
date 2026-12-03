@@ -45,11 +45,8 @@ export interface TransformState {
   rotation: number
 }
 
-export const DEFAULT_TRANSFORM_STATE: TransformState = {
-  x: 0,
-  y: 0,
-  scale: { x: 1, y: 1 },
-  rotation: 0,
+export function createDefaultTransformState(): TransformState {
+  return { x: 0, y: 0, scale: { x: 1, y: 1 }, rotation: 0 }
 }
 
 /** 变换快照：仅缓存 x/y/scale/rotation */
@@ -215,11 +212,11 @@ export const useModelStore = defineStore('models', {
     stageTransformTemplate: DEFAULT_STAGE_TRANSFORM_TEMPLATE,
     bgHistory: [] as string[],
     /** 背景容器（BgContainer）的变换状态 */
-    bgState: { ...DEFAULT_TRANSFORM_STATE } as TransformState,
+    bgState: createDefaultTransformState(),
     /** 主场景容器（StageMain）的变换状态 */
-    stageState: { ...DEFAULT_TRANSFORM_STATE } as TransformState,
+    stageState: createDefaultTransformState(),
     guides: [] as PreviewGuide[],
-    cameraState: { ...DEFAULT_TRANSFORM_STATE, scale: { ...DEFAULT_TRANSFORM_STATE.scale } } as TransformState,
+    cameraState: createDefaultTransformState(),
     cameraFrameVisible: false,
     /** 变换快照列表 */
     transformSnapshots: [] as TransformSnapshot[],
@@ -265,7 +262,7 @@ export const useModelStore = defineStore('models', {
       if (id === SpecialId.Camera) return state.cameraState
       // 普通模型
       const model = state.models.find((m) => m.id === id)
-      return model?.state ?? { ...DEFAULT_TRANSFORM_STATE }
+      return model?.state ?? createDefaultTransformState()
     },
     getFilterState: (state) => (id: string | null): FilterState => {
       if (!id) return { ...DEFAULT_FILTER_STATE }
@@ -337,7 +334,7 @@ export const useModelStore = defineStore('models', {
         jsonPath,
         visible: true,
         playing: { motion: null, expression: null },
-        state: { ...DEFAULT_TRANSFORM_STATE },
+        state: createDefaultTransformState(),
         wmdlModels: config.models,
         wmdlConfig: config,
         isMoc3: item?.isMoc3 ?? false,
@@ -359,7 +356,7 @@ export const useModelStore = defineStore('models', {
           imageUrl: imagePath,
           visible: true,
           playing: { motion: null, expression: null },
-          state: { ...DEFAULT_TRANSFORM_STATE },
+          state: createDefaultTransformState(),
           wmdlModels: [],
           isMoc3: false,
         }
@@ -378,7 +375,7 @@ export const useModelStore = defineStore('models', {
         jsonPath: mainModel?.jsonAbsPath || '',
         visible: true,
         playing: { motion: null, expression: null },
-        state: { ...DEFAULT_TRANSFORM_STATE },
+        state: createDefaultTransformState(),
         wmdlModels: config.models,
         wmdlConfig: {
           name: config.name,

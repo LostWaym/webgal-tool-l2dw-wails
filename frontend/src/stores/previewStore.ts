@@ -18,8 +18,7 @@ import {
 import { SpecialId, MIN_CAMERA_SCALE, isSpecialId, isFigureGroupId, makeFigureGroupId } from '../live2d/specialIds'
 import type { WmdlModelItem, WmdlConfig } from './wmdlTypes'
 import { previewRuntime } from '../utils/runtimeRegistry'
-import { DEFAULT_FILTER_PROPERTY_VALUES, FILTER_PROPERTY_KEYS, writeFilterStateToContainer } from '../live2d/L2dwContainer'
-import type { L2dwContainer } from '../live2d/L2dwContainer'
+import { DEFAULT_FILTER_PROPERTY_VALUES, FILTER_PROPERTY_KEYS, writeFilterStateToContainer, L2dwContainer } from '../live2d/L2dwContainer'
 import { isPreviewGuide, previewGuideKey, type PreviewGuide } from '../utils/previewGuides'
 
 interface MotionState {
@@ -573,14 +572,20 @@ export const useModelStore = defineStore('models', {
         : previewRuntime.modelWrappers.get(id)
       if (!container) return
 
+      const current = this.getTransformState(id)
+      const baseX = container instanceof L2dwContainer ? container.baseX : 0
+      const baseY = container instanceof L2dwContainer ? container.baseY : 0
+      // 比较写入 Pixi 时的值，避免未编辑字段经基准点或角度换算后产生浮点漂移。
       const state: TransformState = {
-        x: Math.round(container.x * 100) / 100,
-        y: Math.round(container.y * 100) / 100,
+        x: container.position.x === current.x + baseX ? current.x : container.x,
+        y: container.position.y === current.y + baseY ? current.y : container.y,
         scale: {
-          x: Math.round(container.scale.x * 100) / 100,
-          y: Math.round(container.scale.y * 100) / 100,
+          x: container.scale.x,
+          y: container.scale.y,
         },
-        rotation: Math.round(container.rotation * 180 / Math.PI),
+        rotation: container.rotation === current.rotation * Math.PI / 180
+          ? current.rotation
+          : container.rotation * 180 / Math.PI,
       }
       this.setTransformState(id, state)
     },

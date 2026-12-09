@@ -1,43 +1,15 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useModelStore } from '../../../stores/previewStore'
-import { choosePreviewProject, savePreviewProject } from '../../../utils/previewProject'
-import type { SelectedPreviewProject } from '../../../utils/previewProject'
-import { useMessage } from '../../../composables/useMessage'
+import type { PreviewProjectDocument } from '../../../composables/usePreviewProjectDocument'
 
-const props = defineProps<{ visible: boolean }>()
-const emit = defineEmits<{ (e: 'close'): void; (e: 'load', selection: SelectedPreviewProject): void }>()
-const store = useModelStore()
-const msg = useMessage()
-const selected = ref<Awaited<ReturnType<typeof choosePreviewProject>>>(null)
-const busy = ref(false)
+const props = defineProps<{ visible: boolean; document: PreviewProjectDocument }>()
+const emit = defineEmits<{ (e: 'close'): void }>()
+const { path, dirty, busy, selected, choose, save, open } = props.document
 
-async function save() {
-  busy.value = true
-  try { if (await savePreviewProject(store)) msg.success('项目已保存') }
-  catch (err) { msg.error(`保存项目失败：${String(err)}`) }
-  finally { busy.value = false }
-}
-
-async function choose() {
-  busy.value = true
-  try {
-    const result = await choosePreviewProject()
-    if (result) selected.value = result
-  } catch (err) {
-    selected.value = null
-    msg.error(`读取项目失败：${String(err)}`)
-  } finally { busy.value = false }
-}
-
-function load() {
+async function load() {
   const item = selected.value
-  if (!item) return
-  const warning = item.missing.length ? `以下资源缺失：\n\n${item.missing.join('\n')}\n\n继续加载可能导致部分内容无法显示，是否继续？` : '加载项目将覆盖当前所有状态，是否继续？'
-  if (!window.confirm(warning)) return
-  if (item.missing.length && !window.confirm('继续加载将覆盖当前所有状态，是否确认？')) return
-  emit('load', item)
-  selected.value = null
+  if (!item || busy.value) return
+  if (item.missing.length && !window.confirm(`以下资源缺失：\n\n${item.missing.join('\n')}\n\n继续加载可能导致部分内容无法显示，是否继续？`)) return
+  if (await open()) emit('close')
 }
 
 function close() { if (!busy.value) { selected.value = null; emit('close') } }
@@ -49,8 +21,10 @@ function close() { if (!busy.value) { selected.value = null; emit('close') } }
       <section class="ui-dialog project-modal">
         <header><h2>预览项目</h2><button class="close" @click="close">×</button></header>
         <div class="body">
+          <p class="path">{{ path || '未命名项目' }}<span v-if="dirty"> · 未保存</span></p>
           <div class="actions">
-            <button :disabled="busy" @click="save">项目另存为…</button>
+            <button :disabled="busy" @click="save()">保存项目 (Ctrl+S)</button>
+            <button :disabled="busy" @click="save(true)">项目另存为…</button>
             <button :disabled="busy" @click="choose">选择要加载的项目…</button>
           </div>
           <template v-if="selected">

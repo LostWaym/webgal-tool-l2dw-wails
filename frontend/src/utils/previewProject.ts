@@ -1,4 +1,4 @@
-import { ReadTextFile, WriteTextFile, PickPreviewProjectFile, SavePreviewProjectFileDialog, MissingPreviewProjectFiles } from '../../wailsjs/go/main/App'
+import { ReadTextFile, PickPreviewProjectFile, SavePreviewProjectFileDialog, MissingPreviewProjectFiles } from '../../wailsjs/go/main/App'
 import { choosePath } from './fileDialog'
 import { pathCombine, pathDirname, pathRelative } from '../path_utils'
 import { buildInMemoryWmdlConfig, buildModelItem, deepClone as copy, buildWmdlConfig, resolveWmdlModelPath, wmdlModelReferences } from './wmdlUtils'
@@ -34,35 +34,38 @@ export interface PreviewProject {
 const relative = (base: string, path: string) => path ? pathRelative(base, path) : ''
 const absolute = (base: string, path: string) => path ? pathCombine(base, path) : ''
 
-export async function savePreviewProject(store: Store): Promise<boolean> {
+export async function choosePreviewSavePath(): Promise<string> {
   let path = await choosePath(() => SavePreviewProjectFileDialog())
-  if (!path) return false
+  if (!path) return ''
   if (!/\.w2proj$/i.test(path)) {
     path += '.w2proj'
     const missing = await MissingPreviewProjectFiles([path])
-    if (!missing?.length && !window.confirm(`文件已存在，是否覆盖？\n${path}`)) return false
+    if (!missing?.length && !window.confirm(`文件已存在，是否覆盖？\n${path}`)) return ''
   }
+  return path
+}
+
+export function serializePreviewProject(store: Store, path: string): string {
   const base = pathDirname(path)
   const project: PreviewProject = {
     format: 'w2proj', version: 1,
     models: store.models.map(m => ({
-      id: m.id, name: m.name, kind: m.kind, visible: m.visible, playing: copy(m.playing), state: copy(m.state),
+      id: m.id, name: m.name, kind: m.kind, visible: m.visible, playing: m.playing, state: m.state,
       ignoreFigureGroupSelect: m.ignoreFigureGroupSelect,
       source: relative(base, m.kind === 'image' ? m.imageUrl || '' : m.wmdlConfig?.wmdlFilePath || m.jsonPath),
       subModels: m.wmdlModels.map(item => ({ path: relative(base, item.jsonAbsPath), offsetX: item.offsetX, offsetY: item.offsetY })),
-      config: m.wmdlConfig ? { figureTemplate: m.wmdlConfig.figureTemplate, transformTemplate: m.wmdlConfig.transformTemplate, bounds: copy(m.wmdlConfig.bounds ?? m.wmdlConfig.live2dBounds) } : undefined,
+      config: m.wmdlConfig ? { figureTemplate: m.wmdlConfig.figureTemplate, transformTemplate: m.wmdlConfig.transformTemplate, bounds: m.wmdlConfig.bounds ?? m.wmdlConfig.live2dBounds } : undefined,
     })),
-    figureGroups: copy(store.figureGroups),
-    background: { path: store.backgroundUrl ? relative(base, store.backgroundUrl) : null, state: copy(store.bgState), filter: copy(store.bgFilterState), template: store.bgTemplate, transformTemplate: store.bgTransformTemplate },
-    stage: { state: copy(store.stageState), filter: copy(store.stageFilterState), transformTemplate: store.stageTransformTemplate },
-    camera: copy(store.cameraState),
-    guides: copy(store.guides),
-    snapshots: copy(store.transformSnapshots),
+    figureGroups: store.figureGroups,
+    background: { path: store.backgroundUrl ? relative(base, store.backgroundUrl) : null, state: store.bgState, filter: store.bgFilterState, template: store.bgTemplate, transformTemplate: store.bgTransformTemplate },
+    stage: { state: store.stageState, filter: store.stageFilterState, transformTemplate: store.stageTransformTemplate },
+    camera: store.cameraState,
+    guides: store.guides,
+    snapshots: store.transformSnapshots,
     imageTemplates: { figure: store.imageFigureTemplate, transform: store.imageTransformTemplate },
-    filters: copy(store.figureFilterStates), focus: copy(store.figureFocusStates), blink: copy(store.figureBlinkStates),
+    filters: store.figureFilterStates, focus: store.figureFocusStates, blink: store.figureBlinkStates,
   }
-  await WriteTextFile(path, JSON.stringify(project, null, 2))
-  return true
+  return JSON.stringify(project, null, 2)
 }
 
 function validate(raw: any): asserts raw is PreviewProject {

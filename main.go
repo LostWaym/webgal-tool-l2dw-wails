@@ -109,8 +109,9 @@ func main() {
 			Handler:    http.HandlerFunc(app.ServeFile),
 			Middleware: assetserver.ChainMiddleware(localMW),
 		},
-		OnStartup: app.startup,
-		Windows:   winOpts,
+		OnStartup:     app.startup,
+		OnBeforeClose: app.beforeClose,
+		Windows:       winOpts,
 		Bind: []interface{}{
 			app,
 		},

@@ -10,6 +10,7 @@ import { useTransformSnapshotModal } from '../../composables/useTransformSnapsho
 import { usePreviewModelReload } from '../../composables/usePreviewModelReload'
 import UiIcon from '../common/UiIcon.vue'
 
+defineProps<{ projectDirty: boolean }>()
 const store = useModelStore()
 const emit = defineEmits<{ (e: 'project'): void; (e: 'guides'): void; (e: 'settings'): void; (e: 'resize', width: number): void }>()
 const bgHistoryModal = useBackgroundHistoryModal()
@@ -152,7 +153,7 @@ function onDragLeave(event: DragEvent) {
       <button class="ui-button add-btn" @click="onAddFigureGroup"><UiIcon name="group" />新建立绘组</button>
     </header>
     <header class="model-list__header model-list__header--secondary">
-      <button class="ui-button add-btn" @click="emit('project')"><UiIcon name="project" />项目</button>
+      <button class="ui-button add-btn" :title="projectDirty ? '预览项目（有未保存修改）' : '预览项目'" @click="emit('project')"><UiIcon name="project" />{{ projectDirty ? '项目 *' : '项目' }}</button>
       <button class="ui-button add-btn" @click="emit('guides')"><UiIcon name="guides" />游标</button>
       <button class="ui-button add-btn" @click="emit('settings')"><UiIcon name="settings" />设置</button>
     </header>

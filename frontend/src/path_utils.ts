@@ -19,6 +19,7 @@ export function pathBasename(p: string): string {
  */
 export function pathDirname(p: string): string {
   const idx = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'))
+  if (idx === 0 || (idx === 2 && /^[A-Za-z]:/.test(p))) return p.slice(0, idx + 1)
   return idx >= 0 ? p.slice(0, idx) : ''
 }
 
@@ -171,7 +172,7 @@ export function pathCombine(base: string, rel: string): string {
       tailSep = '\\'
       break
     case 'unc':
-      anchor = normBase.replace(/^\/\/[^/]+\/[^/]+\//, '').split('/').filter((s) => s.length > 0)
+      anchor = normBase.replace(/^\/\/[^/]+\/[^/]+(?:\/|$)/, '').split('/').filter((s) => s.length > 0)
       tailSep = '\\'
       break
   }

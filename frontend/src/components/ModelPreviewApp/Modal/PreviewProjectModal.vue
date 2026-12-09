@@ -2,11 +2,11 @@
 import { ref } from 'vue'
 import { useModelStore } from '../../../stores/previewStore'
 import { choosePreviewProject, savePreviewProject } from '../../../utils/previewProject'
-import type { PreviewProject } from '../../../utils/previewProject'
+import type { SelectedPreviewProject } from '../../../utils/previewProject'
 import { useMessage } from '../../../composables/useMessage'
 
 const props = defineProps<{ visible: boolean }>()
-const emit = defineEmits<{ (e: 'close'): void; (e: 'load', project: PreviewProject, path: string): void }>()
+const emit = defineEmits<{ (e: 'close'): void; (e: 'load', selection: SelectedPreviewProject): void }>()
 const store = useModelStore()
 const msg = useMessage()
 const selected = ref<Awaited<ReturnType<typeof choosePreviewProject>>>(null)
@@ -36,7 +36,7 @@ function load() {
   const warning = item.missing.length ? `以下资源缺失：\n\n${item.missing.join('\n')}\n\n继续加载可能导致部分内容无法显示，是否继续？` : '加载项目将覆盖当前所有状态，是否继续？'
   if (!window.confirm(warning)) return
   if (item.missing.length && !window.confirm('继续加载将覆盖当前所有状态，是否确认？')) return
-  emit('load', item.project, item.path)
+  emit('load', item)
   selected.value = null
 }
 

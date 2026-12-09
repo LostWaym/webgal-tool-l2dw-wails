@@ -10,8 +10,7 @@ import BackgroundHistoryModal from './components/ModelPreviewApp/Modal/Backgroun
 import PreviewProjectModal from './components/ModelPreviewApp/Modal/PreviewProjectModal.vue'
 import PreviewGuideManagerModal from './components/ModelPreviewApp/Modal/PreviewGuideManagerModal.vue'
 import PreviewSettingsModal from './components/ModelPreviewApp/Modal/PreviewSettingsModal.vue'
-import { applyPreviewProject } from './utils/previewProject'
-import type { PreviewProject } from './utils/previewProject'
+import type { SelectedPreviewProject } from './utils/previewProject'
 import { useMessage } from './composables/useMessage'
 import ColorPickerModal from './components/common/ColorPickerModal.vue'
 import MessageHost from './components/common/MessageHost.vue'
@@ -152,12 +151,12 @@ function onKeydown(e: KeyboardEvent) {
   if (!focusVisible.value) handleShortcut(e)
 }
 
-async function loadProject(project: PreviewProject, path: string) {
+async function loadProject(selection: SelectedPreviewProject) {
   projectVisible.value = false
   stageVisible.value = false
   await nextTick()
   try {
-    await applyPreviewProject(store, project, path)
+    await selection.apply(store)
     useMessage().success('项目已加载')
   } catch (err) {
     useMessage().error(`加载项目失败：${String(err)}`)

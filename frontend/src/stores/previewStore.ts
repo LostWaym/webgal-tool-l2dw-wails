@@ -772,6 +772,11 @@ export const useModelStore = defineStore('models', {
       writeFilterStateToContainer(container, state, this.rootContainerScale)
     },
 
+    applyFocusAndBlinkToModels(id: string): void {
+      syncFocusToModels(id, this.getFocusState(id))
+      syncBlinkToModels(id, this.getBlinkState(id))
+    },
+
     /**
      * 写入注视状态（仅运行时），并立即同步到该模型的全部子 Live2DModel。
      * 仅 live2d 立绘有意义；图片/背景/主场景传入时静默忽略。

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -65,7 +66,8 @@ type MotionExpressionFolderSettings struct {
 type App struct {
 	ctx context.Context
 
-	mu sync.RWMutex
+	mu                sync.RWMutex
+	previewCloseGuard atomic.Bool
 
 	configPath string            // absolute path of the config file
 	lastDirs   map[string]string // slot key -> last directory used in picker
@@ -117,6 +119,24 @@ func (a *App) startup(ctx context.Context) {
 	a.mu.Lock()
 	a.lastDirs = cfg.LastDirs
 	a.mu.Unlock()
+}
+
+// The preview window registers after its close listener is ready.
+func (a *App) RegisterPreviewCloseGuard() {
+	a.previewCloseGuard.Store(true)
+}
+
+func (a *App) beforeClose(ctx context.Context) bool {
+	if !a.previewCloseGuard.Load() {
+		return false
+	}
+	runtime.EventsEmit(ctx, "preview:request-close")
+	return true
+}
+
+func (a *App) ConfirmPreviewClose() {
+	a.previewCloseGuard.Store(false)
+	runtime.Quit(a.ctx)
 }
 
 // GetNextArgMode returns the saved preview instruction post-processing mode.

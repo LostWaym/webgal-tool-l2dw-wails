@@ -15,12 +15,15 @@
 ## 代码索引
 
 - **界面与确认**：`frontend/src/components/ModelPreviewApp/Modal/PreviewProjectModal.vue`；药丸入口在 `ModelList.vue`，舞台重建在 `frontend/src/App.vue`。
-- **格式、保存与加载**：`frontend/src/utils/previewProject.ts`，搜索 `PreviewProject`、`savePreviewProject`、`choosePreviewProject`、`applyPreviewProject`、`validate`。
+- **格式、保存与加载**：`frontend/src/utils/previewProject.ts`，搜索 `PreviewProject`、`serializePreviewProject`、`choosePreviewProject`、`applyPreviewProject`、`validate`。
+- **保存状态与文件替换**：`frontend/src/composables/usePreviewProjectDocument.ts` 管理路径、未保存状态与操作确认；`preview_project_file.go` 写入临时文件并调用对应平台的替换操作。
 - **资源路径**：项目路径换算使用 `frontend/src/path_utils.ts`；文件对话框与缺失文件检查在 `app.go`，搜索 `PreviewProjectFile`、`MissingPreviewProjectFiles`。
 - **舞台恢复**：`frontend/src/components/ModelPreviewApp/Stage.vue`，搜索 `init`、`loadOne`；项目状态归 `frontend/src/stores/previewStore.ts`。
 
 ## 操作边界
 
-- 保存使用另存为；加载前展示清单，确认后覆盖当前项目状态。
+- 打开或另存为后，保存项目（Ctrl+S）写回当前路径；未命名项目会先选择保存位置。项目面板显示路径与未保存标记，另存为可更换路径。
+- 加载前展示清单。切换项目或关闭预览窗口时，如有未保存修改，可保存、放弃或取消。项目写入同目录临时文件，完成后替换目标。
 - 缺失资源会警告，用户可取消或继续；不保存选中项、搜索词等界面状态。
+- 同一次选择和确认加载复用已读取的模型描述；重新选择项目会读取磁盘上的最新描述。
 - 项目格式或加载行为变化时同步更新本索引，不在此重复维护字段清单或实现流程。

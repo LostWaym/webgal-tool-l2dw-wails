@@ -1601,8 +1601,7 @@ async function restoreLoadedFigure(id: string) {
     figureContainer?.sortChildren()
   }
   if (entry.kind !== 'live2d') return
-  store.setFocusState(id, store.figureFocusStates[id] ?? {})
-  store.setBlinkState(id, store.figureBlinkStates[id] ?? {})
+  store.applyFocusAndBlinkToModels(id)
   if (entry.playing.motion) await store.playMotion(id, entry.playing.motion.group, entry.playing.motion.index, entry.playing.motion.name)
   if (entry.playing.expression) await store.playExpression(id, entry.playing.expression.index, entry.playing.expression.name)
 }

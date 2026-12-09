@@ -128,7 +128,8 @@ export async function renderLanimToGif(
   const frames = computeSampleFrames(opts.startFrame, opts.endFrame, opts.animFps, opts.outFps)
   if (!frames.length) throw new Error('采样帧列表为空，请检查帧范围')
 
-  const delay = Math.max(20, Math.round(1000 / Math.max(1, opts.outFps)))
+  const fps = Math.max(1, opts.outFps)
+  const timeCs = (sample: number) => Math.round(sample * 100 / fps)
 
   // ── 阶段1：抓帧（RGBA 数据） ──────────────────────────────────────────────
   const frameData: Uint8ClampedArray[] = []
@@ -165,36 +166,35 @@ export async function renderLanimToGif(
         const palette = buildPalette(frameData, maxColors)
         const gif = GIFEncoder()
         let written = 0
-        let pendingDelay = 0
         let prevIndex: Uint8Array | null = null
 
-        for (let i = 0; i < frameData.length; i++) {
-          const isLast = i === frameData.length - 1
-          const dup = i > 0 && rgbaEquals(frameData[i], frameData[i - 1])
-          if (dup && !isLast) {
-            // 重复帧：不写入，delay 累加到下一帧
-            pendingDelay += delay
-            continue
+        for (let start = 0; start < frameData.length;) {
+          const startCs = timeCs(start)
+          let end = start + 1
+          // 合并同画面采样，用累计时间差计时；单帧延时字段最多 65535 厘秒。
+          while (end < frameData.length && timeCs(end + 1) - startCs <= 0xffff
+            && rgbaEquals(frameData[start], frameData[end])) {
+            end++
           }
-          const fullIndex = applyPalette(frameData[i], palette, 'rgb565')
+          const fullIndex = applyPalette(frameData[start], palette, 'rgb565')
           const useDiff = opts.interframeDiff && prevIndex !== null
           const index = useDiff ? diffIndexFrame(fullIndex, prevIndex) : fullIndex
           prevIndex = fullIndex
           gif.writeFrame(index, outW, outH, {
             palette: written === 0 ? [...palette, [0, 0, 0]] : undefined,
-            delay: delay + pendingDelay,
+            delay: (timeCs(end) - startCs) * 10,
             repeat: opts.repeat,
             transparent: useDiff,
             transparentIndex: TRANSPARENT_IDX,
             dispose: useDiff ? 1 : -1,
           })
-          pendingDelay = 0
           written++
           onProgress({
             phase: 'encode',
-            percent: (i + 1) / frameData.length,
-            label: `索引化 ${i + 1}/${frameData.length}`,
+            percent: end / frameData.length,
+            label: `索引化 ${end}/${frameData.length}`,
           })
+          start = end
         }
         gif.finish()
         const bytes = gif.bytes()

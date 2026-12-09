@@ -1,7 +1,7 @@
-import { ReadTextFile, WriteTextFile, PickPreviewProjectFile, SavePreviewProjectFileDialog, MissingPreviewProjectFiles } from '../../wailsjs/go/main/App'
+import { ReadTextFile, PickPreviewProjectFile, SavePreviewProjectFileDialog, MissingPreviewProjectFiles } from '../../wailsjs/go/main/App'
 import { choosePath } from './fileDialog'
 import { pathCombine, pathDirname, pathRelative } from '../path_utils'
-import { buildInMemoryWmdlConfig, buildModelItem, deepClone as copy, parseWmdlJson } from './wmdlUtils'
+import { buildInMemoryWmdlConfig, buildModelItem, deepClone as copy, buildWmdlConfig, resolveWmdlModelPath, wmdlModelReferences } from './wmdlUtils'
 import { createDefaultTransformState, useModelStore } from '../stores/previewStore'
 import { previewRuntime } from './runtimeRegistry'
 import { SpecialId } from '../live2d/specialIds'
@@ -34,35 +34,38 @@ export interface PreviewProject {
 const relative = (base: string, path: string) => path ? pathRelative(base, path) : ''
 const absolute = (base: string, path: string) => path ? pathCombine(base, path) : ''
 
-export async function savePreviewProject(store: Store): Promise<boolean> {
+export async function choosePreviewSavePath(): Promise<string> {
   let path = await choosePath(() => SavePreviewProjectFileDialog())
-  if (!path) return false
+  if (!path) return ''
   if (!/\.w2proj$/i.test(path)) {
     path += '.w2proj'
     const missing = await MissingPreviewProjectFiles([path])
-    if (!missing?.length && !window.confirm(`文件已存在，是否覆盖？\n${path}`)) return false
+    if (!missing?.length && !window.confirm(`文件已存在，是否覆盖？\n${path}`)) return ''
   }
+  return path
+}
+
+export function serializePreviewProject(store: Store, path: string): string {
   const base = pathDirname(path)
   const project: PreviewProject = {
     format: 'w2proj', version: 1,
     models: store.models.map(m => ({
-      id: m.id, name: m.name, kind: m.kind, visible: m.visible, playing: copy(m.playing), state: copy(m.state),
+      id: m.id, name: m.name, kind: m.kind, visible: m.visible, playing: m.playing, state: m.state,
       ignoreFigureGroupSelect: m.ignoreFigureGroupSelect,
       source: relative(base, m.kind === 'image' ? m.imageUrl || '' : m.wmdlConfig?.wmdlFilePath || m.jsonPath),
       subModels: m.wmdlModels.map(item => ({ path: relative(base, item.jsonAbsPath), offsetX: item.offsetX, offsetY: item.offsetY })),
-      config: m.wmdlConfig ? { figureTemplate: m.wmdlConfig.figureTemplate, transformTemplate: m.wmdlConfig.transformTemplate, bounds: copy(m.wmdlConfig.bounds ?? m.wmdlConfig.live2dBounds) } : undefined,
+      config: m.wmdlConfig ? { figureTemplate: m.wmdlConfig.figureTemplate, transformTemplate: m.wmdlConfig.transformTemplate, bounds: m.wmdlConfig.bounds ?? m.wmdlConfig.live2dBounds } : undefined,
     })),
-    figureGroups: copy(store.figureGroups),
-    background: { path: store.backgroundUrl ? relative(base, store.backgroundUrl) : null, state: copy(store.bgState), filter: copy(store.bgFilterState), template: store.bgTemplate, transformTemplate: store.bgTransformTemplate },
-    stage: { state: copy(store.stageState), filter: copy(store.stageFilterState), transformTemplate: store.stageTransformTemplate },
-    camera: copy(store.cameraState),
-    guides: copy(store.guides),
-    snapshots: copy(store.transformSnapshots),
+    figureGroups: store.figureGroups,
+    background: { path: store.backgroundUrl ? relative(base, store.backgroundUrl) : null, state: store.bgState, filter: store.bgFilterState, template: store.bgTemplate, transformTemplate: store.bgTransformTemplate },
+    stage: { state: store.stageState, filter: store.stageFilterState, transformTemplate: store.stageTransformTemplate },
+    camera: store.cameraState,
+    guides: store.guides,
+    snapshots: store.transformSnapshots,
     imageTemplates: { figure: store.imageFigureTemplate, transform: store.imageTransformTemplate },
-    filters: copy(store.figureFilterStates), focus: copy(store.figureFocusStates), blink: copy(store.figureBlinkStates),
+    filters: store.figureFilterStates, focus: store.figureFocusStates, blink: store.figureBlinkStates,
   }
-  await WriteTextFile(path, JSON.stringify(project, null, 2))
-  return true
+  return JSON.stringify(project, null, 2)
 }
 
 function validate(raw: any): asserts raw is PreviewProject {
@@ -86,13 +89,48 @@ function validate(raw: any): asserts raw is PreviewProject {
   if (raw.snapshots.some((s: any) => !record(s) || typeof s.id !== 'string' || typeof s.name !== 'string' || !transform(s))) throw new Error('项目快照数据无效')
 }
 
-export async function choosePreviewProject(): Promise<{ path: string; project: PreviewProject; missing: string[] } | null> {
+// Canonicalize separator and "." aliases only. An absolute POSIX path may
+// traverse a symlink before "..", and case may distinguish files on either OS.
+function projectFileKey(path: string, windows: boolean): string {
+  if (windows && /^[\\/]{2}[?.][\\/]/.test(path)) return path
+  const name = windows ? path.replace(/\\/g, '/').replace(/^[a-z]:\//, drive => drive.toUpperCase()) : path
+  const root = name.match(/^\/+/)?.[0] ?? ''
+  const parts = name.slice(root.length).split('/')
+  const file = parts.pop()!
+  const directories = parts.filter(part => part && part !== '.')
+  return root + [...directories, file].join('/')
+}
+
+function createProjectJsonReader(projectPath: string) {
+  const windows = /^(?:[a-z]:[\\/]|\\\\)/i.test(projectPath)
+  const files = new Map<string, Promise<any>>()
+  return (path: string) => {
+    const key = projectFileKey(path, windows)
+    let pending = files.get(key)
+    if (!pending) {
+      pending = ReadTextFile(path).then(text => JSON.parse(text))
+      files.set(key, pending)
+    }
+    return pending
+  }
+}
+
+export interface SelectedPreviewProject {
+  path: string
+  project: PreviewProject
+  missing: string[]
+  apply: (store: Store) => Promise<void>
+}
+
+export async function choosePreviewProject(): Promise<SelectedPreviewProject | null> {
   const path = await choosePath(() => PickPreviewProjectFile())
   if (!path) return null
   const project: unknown = JSON.parse(await ReadTextFile(path))
   validate(project)
   const base = pathDirname(path)
+  const readJson = createProjectJsonReader(path)
   const paths = new Set<string>()
+  const checkedDescriptors = new Set<string>()
   if (project.background.path) paths.add(absolute(base, project.background.path))
   for (const m of project.models) {
     if (m.source) paths.add(absolute(base, m.source))
@@ -100,17 +138,23 @@ export async function choosePreviewProject(): Promise<{ path: string; project: P
   }
   // Model descriptors reference additional assets, including textures, motions and expressions.
   for (const model of project.models) {
-    const descriptors = model.subModels.map(s => absolute(base, s.path))
+    const descriptors = model.subModels.filter(s => s.path).map(s => absolute(base, s.path))
     const source = absolute(base, model.source)
     if (model.kind === 'live2d' && /\.wmdl$/i.test(source)) {
       try {
-        const config = (await parseWmdlJson(await ReadTextFile(source), source)).config
-        for (const sub of config.models) { descriptors.push(sub.jsonAbsPath); paths.add(sub.jsonAbsPath) }
+        const nested = wmdlModelReferences(await readJson(source))
+          .map(ref => resolveWmdlModelPath(ref.modelRelativePath, source))
+        for (const path of nested) {
+          descriptors.push(path)
+          paths.add(path)
+        }
       } catch { /* The source itself is checked below. */ }
     }
     for (const descriptor of descriptors) {
+      if (checkedDescriptors.has(descriptor)) continue
+      checkedDescriptors.add(descriptor)
       try {
-        const data = JSON.parse(await ReadTextFile(descriptor))
+        const data = await readJson(descriptor)
         const refs = data.FileReferences ?? { model: data.model, textures: data.textures, physics: data.physics, pose: data.pose, motions: data.motions, expressions: data.expressions }
         const collect = (value: any) => {
           if (typeof value === 'string' && /\.(moc3?|png|jpe?g|webp|json|mtn|wav|mp3|ogg)$/i.test(value)) paths.add(absolute(pathDirname(descriptor), value))
@@ -122,12 +166,14 @@ export async function choosePreviewProject(): Promise<{ path: string; project: P
     }
   }
   const missing = await MissingPreviewProjectFiles([...paths])
-  return { path, project, missing: missing || [] }
+  return { path, project, missing: missing || [], apply: store => applyPreviewProject(store, project, path, readJson) }
 }
 
 function recordValue(value: any): boolean { return !!value && typeof value === 'object' }
 
-export async function applyPreviewProject(store: Store, project: PreviewProject, path: string): Promise<void> {
+export async function applyPreviewProject(store: Store, project: PreviewProject, path: string, readJson = createProjectJsonReader(path)): Promise<void> {
+  // Model items are independently editable, even when they share a source file.
+  const readForModel = async (file: string) => structuredClone(await readJson(file))
   const base = pathDirname(path)
   const models: ModelEntry[] = []
   for (const saved of project.models) {
@@ -135,10 +181,12 @@ export async function applyPreviewProject(store: Store, project: PreviewProject,
     let config
     if (saved.kind === 'live2d') {
       try {
-        config = /\.wmdl$/i.test(source) ? (await parseWmdlJson(await ReadTextFile(source), source)).config : await buildInMemoryWmdlConfig(source)
+        config = /\.wmdl$/i.test(source)
+          ? (await buildWmdlConfig(await readForModel(source), source, readForModel)).config
+          : await buildInMemoryWmdlConfig(source, readForModel)
       } catch {
         const items = await Promise.all(saved.subModels.map(async s => {
-          const item = await buildModelItem(absolute(base, s.path), source)
+          const item = await buildModelItem(absolute(base, s.path), source, readForModel)
           if (item) { item.offsetX = s.offsetX; item.offsetY = s.offsetY }
           return item
         }))

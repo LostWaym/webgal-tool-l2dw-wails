@@ -1,7 +1,9 @@
 import { ReadModelJsonFile } from '../../wailsjs/go/main/App'
-import { pathBasename, pathDirname, pathIsAbsolute, pathRelative, pathCombine, toFileUrl } from '../path_utils'
+import { pathBasename, pathDirname, pathRelative, pathCombine, toFileUrl } from '../path_utils'
 import type { WmdlConfig, WmdlModelItem, ExternalWmdl } from '../stores/wmdlTypes'
 import { DEFAULT_FIGURE_TEMPLATE, DEFAULT_TRANSFORM_TEMPLATE } from './consts'
+
+type ReadJson = (path: string) => Promise<any>
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -69,11 +71,13 @@ export function detectModelTypeFromJson(data: any): boolean {
  * 读取模型描述 json 原始文本并 JSON.parse，失败/路径为空时返回 null。
  * 读取使用 Go 后端 ReadModelJsonFile（直接读盘），不依赖 /abs_files 路由。
  */
-export async function readRawJsonObject(absPath: string): Promise<any | null> {
+export async function readRawJsonObject(
+  absPath: string,
+  readJson: ReadJson = async (path: string) => JSON.parse(await ReadModelJsonFile(path)),
+): Promise<any | null> {
   if (!absPath) return null
   try {
-    const text = await ReadModelJsonFile(absPath)
-    return JSON.parse(text)
+    return await readJson(absPath)
   } catch (e) {
     console.warn('readRawJsonObject failed', absPath, e)
     return null
@@ -93,7 +97,7 @@ export function deepClone<T>(value: T): T {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Build a `WmdlModelItem` from a path stored in the wmdl file.
+ * Resolve a model path stored in the wmdl file.
  *
  * Resolution rules:
  *  - `modelRelativePath` is absolute → used verbatim;
@@ -102,20 +106,20 @@ export function deepClone<T>(value: T): T {
  *    route can serve it. If `wmdlFilePath` is empty, the relative path
  *    is returned as-is (no base to anchor against).
  */
+export function resolveWmdlModelPath(modelRelativePath: string, wmdlFilePath?: string): string {
+  return pathCombine(wmdlFilePath ? pathDirname(wmdlFilePath) : '', modelRelativePath)
+}
+
 export async function buildModelItem(
   modelRelativePath: string,
   wmdlFilePath: string | undefined,
+  readJson?: ReadJson,
 ): Promise<WmdlModelItem | null> {
-  let jsonAbsPath: string
-  if (pathIsAbsolute(modelRelativePath)) {
-    jsonAbsPath = modelRelativePath
-  } else {
-    jsonAbsPath = pathCombine(wmdlFilePath ? pathDirname(wmdlFilePath) : '', modelRelativePath)
-  }
+  const jsonAbsPath = resolveWmdlModelPath(modelRelativePath, wmdlFilePath)
 
   const id = crypto.randomUUID()
   const name = deriveNameFromPath(jsonAbsPath)
-  const rawJsonObject = await readRawJsonObject(jsonAbsPath)
+  const rawJsonObject = await readRawJsonObject(jsonAbsPath, readJson)
   const isMoc3 = detectModelTypeFromJson(rawJsonObject)
 
   return {
@@ -167,32 +171,24 @@ export function configToJson(cfg: WmdlConfig): string {
  * Parse external wmdl JSON string into model items (without modifying store state).
  * Returns the parsed config object with loaded WmdlModelItem[].
  */
-export async function parseWmdlJson(
-  json: string,
-  filePath: string,
-): Promise<{
-  config: Omit<WmdlConfig, 'models'> & { models: WmdlModelItem[] }
-  items: WmdlModelItem[]
-}> {
+export async function parseWmdlJson(json: string, filePath: string) {
   console.log('parseWmdlJson', json, filePath)
-  const ext: ExternalWmdl = JSON.parse(json)
+  return buildWmdlConfig(JSON.parse(json), filePath)
+}
+
+export function wmdlModelReferences(ext: ExternalWmdl) {
+  return [{ modelRelativePath: ext.modelRelativePath, offsetX: 0, offsetY: 0 }, ...(ext.subModels || [])]
+    .filter(ref => ref.modelRelativePath)
+}
+
+export async function buildWmdlConfig(ext: ExternalWmdl, filePath: string, readJson?: ReadJson) {
   const items: WmdlModelItem[] = []
-
-  if (ext.modelRelativePath) {
-    const item = await buildModelItem(ext.modelRelativePath, filePath)
-    if (item) items.push(item)
-  }
-
-  if (ext.subModels) {
-    for (const sub of ext.subModels) {
-      if (sub.modelRelativePath) {
-        const item = await buildModelItem(sub.modelRelativePath, filePath)
-        if (item) {
-          item.offsetX = sub.offsetX ?? 0
-          item.offsetY = sub.offsetY ?? 0
-          items.push(item)
-        }
-      }
+  for (const ref of wmdlModelReferences(ext)) {
+    const item = await buildModelItem(ref.modelRelativePath, filePath, readJson)
+    if (item) {
+      item.offsetX = ref.offsetX ?? 0
+      item.offsetY = ref.offsetY ?? 0
+      items.push(item)
     }
   }
 
@@ -214,9 +210,9 @@ export { toFileUrl }
  * Build an in-memory single-main-model WmdlConfig from a live2d model json path.
  * wmdlFilePath is anchored at the json path itself (no disk write).
  */
-export async function buildInMemoryWmdlConfig(jsonPath: string): Promise<WmdlConfig> {
+export async function buildInMemoryWmdlConfig(jsonPath: string, readJson?: ReadJson): Promise<WmdlConfig> {
   const name = deriveNameFromPath(jsonPath)
-  const item = await buildModelItem(jsonPath, jsonPath)
+  const item = await buildModelItem(jsonPath, jsonPath, readJson)
   return {
     name,
     figureTemplate: DEFAULT_FIGURE_TEMPLATE,

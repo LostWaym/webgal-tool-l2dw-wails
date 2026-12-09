@@ -1,5 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, nextTick, watch } from 'vue'
+import { createPinia, disposePinia, getActivePinia, setActivePinia } from 'pinia'
+import { ConfirmPreviewClose, RegisterPreviewCloseGuard } from '../wailsjs/go/main/App'
+import { EventsOn } from '../wailsjs/runtime/runtime'
+import UnsavedProjectDialog from './components/ModelPreviewApp/Modal/UnsavedProjectDialog.vue'
+import { usePreviewProjectDocument } from './composables/usePreviewProjectDocument'
 import ModelList from './components/ModelPreviewApp/ModelList.vue'
 import Stage from './components/ModelPreviewApp/Stage.vue'
 import ModelActionPanel from './components/ModelPreviewApp/ModelActionPanel.vue'
@@ -10,8 +15,8 @@ import BackgroundHistoryModal from './components/ModelPreviewApp/Modal/Backgroun
 import PreviewProjectModal from './components/ModelPreviewApp/Modal/PreviewProjectModal.vue'
 import PreviewGuideManagerModal from './components/ModelPreviewApp/Modal/PreviewGuideManagerModal.vue'
 import PreviewSettingsModal from './components/ModelPreviewApp/Modal/PreviewSettingsModal.vue'
-import { applyPreviewProject } from './utils/previewProject'
-import type { PreviewProject } from './utils/previewProject'
+import { serializePreviewProject } from './utils/previewProject'
+import type { SelectedPreviewProject } from './utils/previewProject'
 import { useMessage } from './composables/useMessage'
 import ColorPickerModal from './components/common/ColorPickerModal.vue'
 import MessageHost from './components/common/MessageHost.vue'
@@ -85,6 +90,10 @@ watch(() => store.selectedId, id => {
 // Blender 风格变换操作状态：让侧边栏呈现变暗且不可点击
 const isTransforming = ref(false)
 const projectVisible = ref(false)
+const unsavedDialog = ref<InstanceType<typeof UnsavedProjectDialog>>()
+const project = usePreviewProjectDocument(() => unsavedDialog.value!.ask(), loadProject)
+const { dirty: projectDirty } = project
+let stopCloseListener: (() => void) | undefined
 const guideManagerVisible = ref(false)
 const settingsVisible = ref(false)
 const settingsTab = ref<'motionExpression' | undefined>()
@@ -115,9 +124,14 @@ function onWindowResize() {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (guideManagerVisible.value) return
   const ctrlOnly = e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
   const key = e.key.toLowerCase()
+  if (ctrlOnly && key === 's') {
+    e.preventDefault()
+    if (!e.repeat) void project.save()
+    return
+  }
+  if (guideManagerVisible.value || project.busy.value || projectVisible.value) return
   if (ctrlOnly && key === 'm') {
     if (!stageVisible.value || focusVisible.value || isInputFocused() || document.activeElement instanceof HTMLSelectElement) return
     e.preventDefault()
@@ -152,18 +166,29 @@ function onKeydown(e: KeyboardEvent) {
   if (!focusVisible.value) handleShortcut(e)
 }
 
-async function loadProject(project: PreviewProject, path: string) {
-  projectVisible.value = false
+async function loadProject(candidate: SelectedPreviewProject, checkCurrent: () => void) {
+  // Apply the prepared selection off-document until the original is safe to replace.
+  const owner = getActivePinia()
+  const draftPinia = createPinia()
+  const draft = useModelStore(draftPinia)
+  setActivePinia(owner)
   stageVisible.value = false
-  await nextTick()
   try {
-    await applyPreviewProject(store, project, path)
-    useMessage().success('项目已加载')
-  } catch (err) {
-    useMessage().error(`加载项目失败：${String(err)}`)
+    await nextTick()
+    await candidate.apply(draft)
+    const baseline = serializePreviewProject(draft, candidate.path)
+    checkCurrent()
+    draft.cameraFrameVisible = store.cameraFrameVisible
+    store.$patch(state => Object.assign(state, draft.$state))
+    return baseline
   } finally {
+    disposePinia(draftPinia)
     stageVisible.value = true
   }
+}
+
+function onHostClose() {
+  void project.requestClose(ConfirmPreviewClose)
 }
 
 function onTransformStart(active: boolean) {
@@ -181,6 +206,10 @@ function closeSettings() {
 }
 
 onMounted(() => {
+  if ('runtime' in window) {
+    stopCloseListener = EventsOn('preview:request-close', onHostClose)
+    void RegisterPreviewCloseGuard().catch(err => useMessage().error(`注册关闭确认失败：${String(err)}`))
+  }
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('mousemove', updatePanelVisibility)
   window.addEventListener('mousedown', onPanelPointerDown)
@@ -192,6 +221,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopCloseListener?.()
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('mousemove', updatePanelVisibility)
   window.removeEventListener('mousedown', onPanelPointerDown)
@@ -209,8 +239,8 @@ onBeforeUnmount(() => {
     :class="{ 'is-transforming': isTransforming, 'has-action-panel': store.selectedId, 'auto-hide-left-panel': autoHideLeftPanel, 'auto-hide-right-panel': autoHideRightPanel, 'left-panel-open': leftPanelOpen, 'right-panel-open': rightPanelOpen }"
     :style="{ '--preview-action-width': `${actionPanelWidth}px`, '--preview-list-width': `${modelListWidth}px`, '--preview-panel-edge-size': `${edgeSize}px` }"
   >
-    <ModelList class="app__left" :inert="autoHideLeftPanel && !leftPanelOpen ? '' : undefined" @resize="onPanelResize('left', $event)" @project="projectVisible = true" @guides="guideManagerVisible = true" @settings="settingsVisible = true" />
-    <Stage v-if="stageVisible" class="app__right" :interaction-disabled="focusVisible || guideManagerVisible" :guide-manager-visible="guideManagerVisible" />
+    <ModelList class="app__left" :project-dirty="projectDirty" :inert="autoHideLeftPanel && !leftPanelOpen ? '' : undefined" @resize="onPanelResize('left', $event)" @project="projectVisible = true" @guides="guideManagerVisible = true" @settings="settingsVisible = true" />
+    <Stage v-if="stageVisible" class="app__right" :interaction-disabled="focusVisible || guideManagerVisible || projectVisible" :guide-manager-visible="guideManagerVisible" />
     <ModelActionPanel v-if="store.selectedId" :inert="autoHideRightPanel && !rightPanelOpen ? '' : undefined" @resize="onPanelResize('right', $event)" @open-motion-expression-settings="openMotionExpressionSettings" />
     <template v-if="!focusVisible && !isTransforming && !settingsVisible && !projectVisible && !guideManagerVisible">
       <button v-if="autoHideLeftPanel" type="button" class="app__edge-hint app__edge-hint--left" :class="{ 'is-pinned': leftPanelPinned }" :aria-pressed="leftPanelPinned" :aria-label="leftPanelPinned ? '左侧面板恢复自动隐藏' : '展开并固定左侧面板'" :title="leftPanelPinned ? '恢复自动隐藏' : '展开并固定左侧面板'" @click="togglePanelPin('left')">
@@ -223,7 +253,8 @@ onBeforeUnmount(() => {
     <TransformSnapshotModal />
     <FilterPresetModal />
     <BackgroundHistoryModal />
-    <PreviewProjectModal :visible="projectVisible" @close="projectVisible = false" @load="loadProject" />
+    <PreviewProjectModal :visible="projectVisible" :document="project" @close="projectVisible = false" />
+    <UnsavedProjectDialog ref="unsavedDialog" />
     <PreviewGuideManagerModal :visible="guideManagerVisible" @close="guideManagerVisible = false" />
     <PreviewSettingsModal :visible="settingsVisible" :initial-tab="settingsTab" @close="closeSettings" />
     <ColorPickerModal />

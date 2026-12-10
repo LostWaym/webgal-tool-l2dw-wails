@@ -1046,6 +1046,7 @@ const live2dById = new Map<string, Live2DModel>()
 const containersById = new Map<string, L2dwContainer>()
 let stopObservingViewport: (() => void) | null = null
 const backgroundSprite = shallowRef<PIXI.Sprite | null>(null)
+let backgroundRequest = 0
 
 // Root 容器交互常量
 const DRAG_SENSITIVITY = 1      // 中键拖拽灵敏度
@@ -1350,8 +1351,7 @@ async function init() {
   applyTransform(camera, store.cameraState)
   store.setFilterState(SpecialId.StageMain, store.stageFilterState)
   store.setFilterState(SpecialId.BgContainer, store.bgFilterState)
-  if (store.backgroundUrl) void loadBackground(store.backgroundUrl)
-  else void loadDefaultBackground()
+  void loadBackground(store.backgroundUrl)
   for (const entry of store.models) await loadOne(entry.id)
 }
 
@@ -1641,7 +1641,7 @@ async function loadImageFigure(entry: NonNullable<ReturnType<typeof store.models
   containersById.set(entry.id, wrapper)
   previewRuntime.modelWrappers = containersById
 
-  // 加载图片纹理：复用 loadBackground 的 PIXI.Loader 模式（避免 baseTexture 竞态）
+  // 等待图片纹理加载完成再读取尺寸
   const texture = await new Promise<PIXI.Texture>((resolve, reject) => {
     const loader = new PIXI.Loader()
     loader.add('image', toFileUrl(entry.imageUrl!), {
@@ -2561,88 +2561,42 @@ function fitBackground() {
   sprite.y = h / 2
 }
 
-function applyBackgroundTexture(texture: PIXI.Texture) {
+function clearBackgroundSprite() {
+  backgroundSprite.value?.destroy({ texture: true, baseTexture: true })
+  backgroundSprite.value = null
+}
+
+async function loadBackground(url: string | null) {
+  const request = ++backgroundRequest
   if (!backgroundContainer) return
-  if (backgroundSprite.value) {
-    backgroundContainer.removeChild(backgroundSprite.value)
-    backgroundSprite.value.destroy({ texture: true, baseTexture: true })
-    backgroundSprite.value = null
-  }
-  const sprite = new PIXI.Sprite(texture)
-  sprite.anchor.set(0.5)
-  backgroundContainer.addChildAt(sprite, 0)
-  backgroundSprite.value = sprite
-  fitBackground()
-}
-
-async function loadBackground(url: string) {
-  if (!app || !backgroundContainer) return
-
   try {
-    const texture = await new Promise<PIXI.Texture>((resolve, reject) => {
-      const loader = new PIXI.Loader()
-      loader.add('background', toFileUrl(url), {
-        loadType: LoaderResource.LOAD_TYPE.IMAGE,
-      })
-      loader.onError.add((_, __, err) => {
-        console.error('PIXI Loader error:', err)
-        reject(err)
-      })
-      loader.load((_, resources) => {
-        if (resources.background?.texture) {
-          resolve(resources.background.texture)
-        } else {
-          const err = resources.background?.error || new Error('Failed to load background image')
-          console.error('Resource error:', err)
-          reject(err)
-        }
-      })
-    })
-    applyBackgroundTexture(texture)
+    const image = new Image()
+    image.src = url ? toFileUrl(url) : defaultBackgroundUrl
+    await image.decode()
+    if (request !== backgroundRequest || !app || !backgroundContainer) return
+
+    // 仅当前请求创建舞台独占的纹理，不占用立绘或默认图的共享缓存。
+    const texture = new PIXI.Texture(new PIXI.BaseTexture(image))
+    const sprite = new PIXI.Sprite(texture)
+    sprite.anchor.set(0.5)
+    clearBackgroundSprite()
+    backgroundContainer.addChildAt(sprite, 0)
+    backgroundSprite.value = sprite
+    fitBackground()
   } catch (err) {
-    console.error('Failed to load background image:', err)
+    if (request === backgroundRequest) console.error('Failed to load background image:', err)
   }
 }
 
-async function loadDefaultBackground() {
-  if (!app || !backgroundContainer) return
-  try {
-    const texture = await new Promise<PIXI.Texture>((resolve, reject) => {
-      const resolved = PIXI.Texture.from(defaultBackgroundUrl)
-      if (resolved.baseTexture.valid) {
-        resolve(resolved)
-        return
-      }
-      resolved.baseTexture.once('loaded', () => resolve(resolved))
-      resolved.baseTexture.once('error', (err) => reject(err))
-    })
-    applyBackgroundTexture(texture)
-  } catch (err) {
-    console.error('Failed to load default background:', err)
-  }
-}
-
-watch(
-  () => store.backgroundUrl,
-  async (url) => {
-    if (!backgroundContainer) return
-    if (url) {
-      await loadBackground(url)
-    } else await loadDefaultBackground()
-  },
-  { immediate: true }
-)
+watch(() => store.backgroundUrl, loadBackground, { flush: 'sync' })
 
 function dispose() {
   closeTargetMenu()
   stopObservingViewport?.()
   stopObservingViewport = null
 
-  if (backgroundSprite.value) {
-    backgroundSprite.value.parent?.removeChild(backgroundSprite.value)
-    backgroundSprite.value.destroy({ texture: true, baseTexture: true })
-    backgroundSprite.value = null
-  }
+  ++backgroundRequest
+  clearBackgroundSprite()
 
   for (const id of [...containersById.keys()]) {
     removeOne(id)

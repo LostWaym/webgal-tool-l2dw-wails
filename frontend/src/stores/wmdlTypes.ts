@@ -50,6 +50,8 @@ export interface WmdlModelItem {
   offsetY: number
   /** Cached motions parsed from this model's descriptor json. */
   motions: MotionEntry[]
+  /** 编辑器显式改名、删除或覆盖后的完整动作组；未编辑时沿用原始 JSON。 */
+  motionGroups?: Record<string, any>
   /** Cached expressions parsed from this model's descriptor json. */
   expressions: ExprEntry[]
   /**

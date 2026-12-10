@@ -426,10 +426,17 @@ export const useModelStore = defineStore('models', {
       return true
     },
     async remove(id: string): Promise<void> {
-      const entry = this.models.find((m) => m.id === id)
-      // 清理 wmdl 子模型引用（实际渲染清理由 Stage.vue 处理）
-      previewRuntime.wmdlSubModels.delete(id)
-      this.models = this.models.filter((m) => m.id !== id)
+      const index = this.models.findIndex(m => m.id === id)
+      if (index < 0) return
+      this.models.splice(index, 1)
+      delete this.figureFilterStates[id]
+      delete this.figureFocusStates[id]
+      delete this.figureBlinkStates[id]
+      delete this.motionSearchMap[id]
+      delete this.expressionSearchMap[id]
+      for (const group of this.figureGroups) {
+        if (group.targetIds.includes(id)) group.targetIds = group.targetIds.filter(target => target !== id)
+      }
       if (this.selectedId === id) {
         this.selectedId = this.models.length > 0 ? this.models[this.models.length - 1].id : null
       }
@@ -490,7 +497,7 @@ export const useModelStore = defineStore('models', {
     },
     async playMotion(modelId: string, group: string, index: number, name: string) {
       const entry = this.models.find((m) => m.id === modelId)
-      if (entry?.kind === 'image') return
+      if (!entry || entry.kind === 'image') return
 
       const wmdlInfo = previewRuntime.wmdlSubModels.get(modelId)
       for (const subId of wmdlInfo?.subModelIds ?? []) {
@@ -500,12 +507,12 @@ export const useModelStore = defineStore('models', {
         }
       }
 
-      this.setMotion(modelId, group, index, name)
+      if (this.models.includes(entry)) this.setMotion(modelId, group, index, name)
     },
 
     async playExpression(modelId: string, index: number, name: string) {
       const entry = this.models.find((m) => m.id === modelId)
-      if (entry?.kind === 'image') return
+      if (!entry || entry.kind === 'image') return
 
       const wmdlInfo = previewRuntime.wmdlSubModels.get(modelId)
       for (const subId of wmdlInfo?.subModelIds ?? []) {
@@ -516,7 +523,7 @@ export const useModelStore = defineStore('models', {
         }
       }
 
-      this.setExpression(modelId, index, name)
+      if (this.models.includes(entry)) this.setExpression(modelId, index, name)
     },
 
     clearModel(modelId: string) {

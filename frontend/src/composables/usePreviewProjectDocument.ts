@@ -13,6 +13,7 @@ function pathKey(path: string) {
 export function usePreviewProjectDocument(
   ask: () => Promise<UnsavedChoice>,
   load: (candidate: SelectedPreviewProject, checkCurrent: () => void) => Promise<string>,
+  hasPendingTransform: () => boolean,
 ) {
   const store = useModelStore()
   const msg = useMessage()
@@ -34,9 +35,19 @@ export function usePreviewProjectDocument(
     return operation.value
   }
 
+  function transformSettled() {
+    if (!hasPendingTransform()) return true
+    msg.warning('请先按 Enter 确认或 Esc 取消当前变换，再保存项目')
+    return false
+  }
+
   async function write(saveAs: boolean) {
-    const target = saveAs || !path.value ? await choosePreviewSavePath() : path.value
-    if (!target) return false
+    let target = path.value
+    if (saveAs || !target) {
+      if (!transformSettled()) return false
+      target = await choosePreviewSavePath()
+    }
+    if (!target || !transformSettled()) return false
     const written = target === path.value ? content.value : serializePreviewProject(store, target)
     await SavePreviewProjectFile(target, written)
     path.value = target
@@ -68,6 +79,7 @@ export function usePreviewProjectDocument(
   }
 
   async function mayReplace() {
+    if (!transformSettled()) return false
     const checkCurrent = guardContent()
     if (!dirty.value) return checkCurrent
     const choice = await ask()

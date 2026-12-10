@@ -5,7 +5,7 @@ import { LoaderResource } from 'pixi.js'
 import { OutlineFilter } from 'pixi-filters'
 import { Live2DModel } from 'pixi-live2d-display-webgal'
 import { useModelStore } from '../../stores/previewStore'
-import type { FigureGroupEntry, FocusState } from '../../stores/previewStore'
+import type { FigureGroupEntry, FocusState, ModelEntry } from '../../stores/previewStore'
 import { toFileUrl } from '../../path_utils'
 import { L2dwContainer } from '../../live2d/L2dwContainer'
 import { SpecialId, MIN_CAMERA_SCALE } from '../../live2d/specialIds'
@@ -91,6 +91,7 @@ type GuideMode = 'none' | 'delete' | GuideAxis
 const transformMode = ref<TransformMode>('none')
 const axisLock = ref<AxisLock>('none')
 const isTransforming = computed(() => transformMode.value !== 'none')
+defineExpose({ hasPendingTransform: computed(() => isTransforming.value && transformMode.value !== 'l') })
 const guideMode = ref<GuideMode>('none')
 const guideCandidate = shallowRef<PreviewGuide>()
 const snappedGuides = shallowRef<readonly PreviewGuide[]>([])
@@ -1045,6 +1046,7 @@ const live2dById = new Map<string, Live2DModel>()
 const containersById = new Map<string, L2dwContainer>()
 let stopObservingViewport: (() => void) | null = null
 const backgroundSprite = shallowRef<PIXI.Sprite | null>(null)
+let backgroundRequest = 0
 
 // Root 容器交互常量
 const DRAG_SENSITIVITY = 1      // 中键拖拽灵敏度
@@ -1066,7 +1068,7 @@ let isMiddleDown = false
 let lastMouseX = 0
 let lastMouseY = 0
 
-function getGuideViewport() {
+function getStageViewport() {
   if (!app || !rootContainer || !frameContainer) return
   const frame = frameContainer
   const rect = app.view.getBoundingClientRect()
@@ -1077,19 +1079,19 @@ function getGuideViewport() {
     frame,
     cssScale: { x: cssX, y: cssY },
     pixels: { x: cssX * rootContainer.scale.x, y: cssY * rootContainer.scale.y },
-    toFrame: (clientX: number, clientY: number) => frame.toLocal(
+    toLocal: (target: PIXI.Container, clientX: number, clientY: number) => target.toLocal(
       new PIXI.Point((clientX - rect.left) / cssX, (clientY - rect.top) / cssY),
     ),
   }
 }
 
-type GuideViewport = NonNullable<ReturnType<typeof getGuideViewport>>
+type StageViewport = NonNullable<ReturnType<typeof getStageViewport>>
 
 function getParentMoveAnchor(target: PIXI.Container, x = target.x, y = target.y) {
   return { x: target.position.x + (x - target.x), y: target.position.y + (y - target.y) }
 }
 
-function snapMovePosition(target: PIXI.Container, x: number, y: number, lock: AxisLock, viewport: GuideViewport) {
+function snapMovePosition(target: PIXI.Container, x: number, y: number, lock: AxisLock, viewport: StageViewport) {
   const parent = target.parent
   if (!parent) return
   const { frame, pixels } = viewport
@@ -1117,13 +1119,13 @@ function snapMovePosition(target: PIXI.Container, x: number, y: number, lock: Ax
   }
 }
 
-function updateMoveCrosshair(target?: PIXI.Container, viewport?: GuideViewport) {
+function updateMoveCrosshair(target?: PIXI.Container, viewport?: StageViewport) {
   const crosshair = moveCrosshair
   if (!crosshair) return
   crosshair.visible = false
   if (!isMoveAltActive.value) return
   target ??= getTransformTarget()
-  viewport ??= getGuideViewport()
+  viewport ??= getStageViewport()
   if (!target?.parent || !viewport) return
 
   const anchor = target.parent.toGlobal(getParentMoveAnchor(target))
@@ -1139,7 +1141,7 @@ function drawGuides() {
   if (!graphics) return
   graphics.visible = guidesVisible.value
   if (!graphics.visible) return
-  const viewport = getGuideViewport()
+  const viewport = getStageViewport()
   if (!viewport) return
   const unit = 1 / Math.min(viewport.pixels.x, viewport.pixels.y)
   const candidate = guideCandidate.value
@@ -1228,6 +1230,8 @@ async function init() {
   })
   app.ticker.maxFPS = frameRateLimit.value
   previewRuntime.app = app
+  previewRuntime.live2dModels = live2dById
+  previewRuntime.modelWrappers = containersById
   previewRuntime.previewStore = useModelStore()
 
   // The plugin's auto-update reads window.PIXI.Ticker.
@@ -1349,8 +1353,7 @@ async function init() {
   applyTransform(camera, store.cameraState)
   store.setFilterState(SpecialId.StageMain, store.stageFilterState)
   store.setFilterState(SpecialId.BgContainer, store.bgFilterState)
-  if (store.backgroundUrl) void loadBackground(store.backgroundUrl)
-  else void loadDefaultBackground()
+  void loadBackground(store.backgroundUrl)
   for (const entry of store.models) await loadOne(entry.id)
 }
 
@@ -1476,16 +1479,11 @@ watch(
     const newSet = new Set(newIds)
     const oldSet = new Set(oldIds ?? [])
 
-    for (const id of newIds) {
-      if (!oldSet.has(id) && !containersById.has(id)) {
-        await loadOne(id)
-      }
+    for (const id of oldSet) {
+      if (!newSet.has(id)) removeOne(id)
     }
-
-    for (const id of oldIds ?? []) {
-      if (!newSet.has(id)) {
-        removeOne(id)
-      }
+    for (const id of newIds) {
+      if (!oldSet.has(id) && !containersById.has(id)) await loadOne(id)
     }
   },
   { immediate: true },
@@ -1603,27 +1601,43 @@ async function restoreLoadedFigure(id: string) {
   if (entry.kind !== 'live2d') return
   store.applyFocusAndBlinkToModels(id)
   if (entry.playing.motion) await store.playMotion(id, entry.playing.motion.group, entry.playing.motion.index, entry.playing.motion.name)
-  if (entry.playing.expression) await store.playExpression(id, entry.playing.expression.index, entry.playing.expression.name)
+  if (entry.playing.expression && isCurrentFigure(entry, wrapper)) {
+    await store.playExpression(id, entry.playing.expression.index, entry.playing.expression.name)
+  }
+}
+
+function isCurrentFigure(entry: ModelEntry, wrapper?: L2dwContainer) {
+  return !!app && !wrapper?.destroyed && store.models.includes(entry)
+}
+
+async function buildFigure(entry: ModelEntry) {
+  if (entry.kind === 'image' ? !entry.imageUrl : !entry.wmdlModels?.length) return
+  const wrapper = new L2dwContainer()
+  figureContainer!.addChild(wrapper)
+  containersById.set(entry.id, wrapper)
+  try {
+    if (entry.kind === 'image') await loadImageFigure(entry, wrapper)
+    else await loadWmdlModels(entry, wrapper)
+  } catch (err) {
+    if (isCurrentFigure(entry, wrapper)) {
+      removeOne(entry.id)
+      throw err
+    }
+  }
+  return wrapper
 }
 
 async function loadOne(id: string) {
-  if (!app) return
-  const entry = store.models.find((m) => m.id === id)
-  if (!entry) return
-
+  const entry = store.models.find(m => m.id === id)
+  if (!app || !entry || containersById.has(id)) return
   try {
-    if (entry.kind === 'image') {
-      await loadImageFigure(entry)
-    } else {
-      await loadWmdlModels(entry)
-    }
-
+    const wrapper = await buildFigure(entry)
+    if (!isCurrentFigure(entry, wrapper)) return
     try { await restoreLoadedFigure(id) }
     catch (err) { console.warn('Failed to restore figure state:', err) }
-    store.selectedId = id
+    if (isCurrentFigure(entry, wrapper)) store.selectedId = id
   } catch (err) {
     console.error('Failed to load figure:', err)
-    removeOne(id)
   }
 }
 
@@ -1632,15 +1646,8 @@ async function loadOne(id: string) {
  * 让 sprite 在 stageMain 坐标系下被等比缩放至长边刚好贴齐 STAGE 边界，
  * 再交给外层 wrapper 接管用户主动的 x/y/scale/rotation/alpha。
  */
-async function loadImageFigure(entry: NonNullable<ReturnType<typeof store.models.find>>) {
-  if (!app || !entry.imageUrl) return
-
-  const wrapper = new L2dwContainer()
-  figureContainer?.addChild(wrapper)
-  containersById.set(entry.id, wrapper)
-  previewRuntime.modelWrappers = containersById
-
-  // 加载图片纹理：复用 loadBackground 的 PIXI.Loader 模式（避免 baseTexture 竞态）
+async function loadImageFigure(entry: ModelEntry, wrapper: L2dwContainer) {
+  // 等待图片纹理加载完成再读取尺寸
   const texture = await new Promise<PIXI.Texture>((resolve, reject) => {
     const loader = new PIXI.Loader()
     loader.add('image', toFileUrl(entry.imageUrl!), {
@@ -1653,6 +1660,7 @@ async function loadImageFigure(entry: NonNullable<ReturnType<typeof store.models
     })
   })
 
+  if (wrapper.destroyed) return
   const sprite = new PIXI.Sprite(texture)
   sprite.anchor.set(0.5)
   // FitInside: 长边贴齐 stage 边界，整体不被裁剪
@@ -1673,16 +1681,10 @@ async function loadImageFigure(entry: NonNullable<ReturnType<typeof store.models
   store.applyFilterToContainer(entry.id, wrapper)
 }
 
-async function loadWmdlModels(entry: NonNullable<ReturnType<typeof store.models.find>>) {
-  const wmdlModels = entry.wmdlModels ?? []
-  if (wmdlModels.length === 0) return
-
-  // 创建主 wrapper（wmdl 整体容器）
-  const mainWrapper = new L2dwContainer()
+async function loadWmdlModels(entry: ModelEntry, mainWrapper: L2dwContainer) {
+  const wmdlModels = entry.wmdlModels
   mainWrapper.setBasePosition(STAGE_WIDTH / 2, STAGE_HEIGHT / 2)
-  mainWrapper.pivot.set(0, STAGE_HEIGHT / 2);
-  figureContainer?.addChild(mainWrapper)
-  containersById.set(entry.id, mainWrapper)
+  mainWrapper.pivot.set(0, STAGE_HEIGHT / 2)
 
   // 同步 state 到 container
   if (entry.state) {
@@ -1707,6 +1709,10 @@ async function loadWmdlModels(entry: NonNullable<ReturnType<typeof store.models.
       ...(overrideBounds ? { overWriteBounds: { x0: overrideBounds[0], y0: overrideBounds[1], x1: overrideBounds[2], y1: overrideBounds[3] } } : {}),
     })
 
+    if (mainWrapper.destroyed) {
+      model.destroy()
+      return
+    }
     const scaleX = STAGE_WIDTH / model.width
     const scaleY = STAGE_HEIGHT / model.height
     const targetScale = Math.min(scaleX, scaleY) * 1.25
@@ -1727,13 +1733,6 @@ async function loadWmdlModels(entry: NonNullable<ReturnType<typeof store.models.
     subModelIds.push(wmdlModel.id)
   }
 
-  // 存储子模型 ID 映射
-  previewRuntime.wmdlSubModels.set(entry.id, { subModelIds, mainWrapper })
-
-  // 暴露给外部组件访问
-  previewRuntime.live2dModels = live2dById
-  previewRuntime.modelWrappers = containersById
-
   // 新建 wrapper 立即同步滤镜（按当前 rootContainer.scale 补偿）
   store.applyFilterToContainer(entry.id, mainWrapper)
 }
@@ -1750,24 +1749,25 @@ async function reloadOne(id: string) {
   reloadingModels.add(id)
 
   let restoreSelection = false
-  let rebuilding = false
+  let wrapper: L2dwContainer | undefined
   try {
     const hasConfigFile = !!entry.wmdlConfig?.wmdlFilePath
     if (hasConfigFile && !(await store.reloadWmdlConfig(id))) throw new Error('未找到模型配置文件')
+    if (!isCurrentFigure(entry)) return
     restoreSelection = store.selectedId === id
     if (restoreSelection) store.selectedId = null
     removeOne(id)
-    rebuilding = true
-    await loadWmdlModels(entry)
+    wrapper = await buildFigure(entry)
+    if (!isCurrentFigure(entry, wrapper)) return
     await restoreLoadedFigure(id)
-    rebuilding = false
+    if (!isCurrentFigure(entry, wrapper)) return
     msg.success(hasConfigFile ? '已从磁盘重新加载配置' : '已重新加载 Live2D 模型')
   } catch (error) {
-    if (rebuilding) removeOne(id)
+    if (wrapper && isCurrentFigure(entry, wrapper)) removeOne(id)
     msg.error(`重载模型失败：${error}`)
   } finally {
     reloadingModels.delete(id)
-    if (restoreSelection && store.selectedId === null && store.models.some(model => model.id === id)) {
+    if (restoreSelection && store.selectedId === null && isCurrentFigure(entry)) {
       store.selectedId = id
     }
   }
@@ -1775,26 +1775,15 @@ async function reloadOne(id: string) {
 
 function removeOne(id: string) {
   clearTargetOutline(id)
-  const entry = store.models.find((m) => m.id === id)
-  // 图片立绘不走 wmdlSubModels
-  if (entry?.kind !== 'image') {
-    const wmdlInfo = previewRuntime.wmdlSubModels.get(id)
-    wmdlInfo?.subModelIds.forEach((subId: string) => {
-      live2dById.delete(subId)
-    })
+  const wrapper = containersById.get(id)
+  if (!wrapper) return
+  const wmdl = previewRuntime.wmdlSubModels.get(id)
+  if (wmdl?.mainWrapper === wrapper) {
+    for (const subId of wmdl.subModelIds) live2dById.delete(subId)
     previewRuntime.wmdlSubModels.delete(id)
   }
-
-  const wrapper = containersById.get(id)
-  if (wrapper) {
-    figureContainer?.removeChild(wrapper)
-    wrapper.destroy({ children: true })
-    containersById.delete(id)
-  }
-
-  // 更新全局引用
-  previewRuntime.live2dModels = live2dById
-  previewRuntime.modelWrappers = containersById
+  containersById.delete(id)
+  wrapper.destroy({ children: true })
 }
 
 // Pixi v6's pointer events go through the InteractionManager plugin and use
@@ -1817,12 +1806,12 @@ function attachDomHandlers() {
 
   const editGuideAtPointer = (commit = false) => {
     const mode = guideMode.value
-    const viewport = mode !== 'none' && guidePointer ? getGuideViewport() : undefined
+    const viewport = mode !== 'none' && guidePointer ? getStageViewport() : undefined
     if (mode === 'none' || !guidePointer || !viewport) {
       guideCandidate.value = undefined
       return
     }
-    const point = viewport.toFrame(guidePointer.x, guidePointer.y)
+    const point = viewport.toLocal(viewport.frame, guidePointer.x, guidePointer.y)
     const candidate = mode === 'delete'
       ? hitPreviewGuide(store.guides, point, viewport.pixels, guideOverflow.value)
       : placePreviewGuide(mode, point)
@@ -1848,28 +1837,26 @@ function attachDomHandlers() {
   }
 
   function applyMove(alt: boolean) {
-    if (!rootContainer || !store.selectedId) {
-      updateSnappedGuides()
-      updateMoveCrosshair()
-      return
-    }
     const id = store.selectedId
-    const group = isFigureGroupId(id)
     const target = getTransformTarget()
-    if (!target) {
+    const viewport = getStageViewport()
+    if (!id || !target?.parent || !viewport) {
       updateSnappedGuides()
       updateMoveCrosshair()
       return
     }
-    const originX = group ? groupStartCenterX : startX
-    const originY = group ? groupStartCenterY : startY
-    const pointer = baseInitialized ? movePointer : undefined
-    const scale = rootContainer.scale.x
+    const group = isFigureGroupId(id)
     const lock = axisLock.value
-    const x = originX + (pointer && lock !== 'y' ? (pointer.x - tStartMouseX) / scale : 0)
-    const y = originY + (pointer && lock !== 'x' ? (pointer.y - tStartMouseY) / scale : 0)
-    const viewport = isMoveAltActive.value ? getGuideViewport() : undefined
-    const snapped = alt && viewport && store.guides.length ? snapMovePosition(target, x, y, lock, viewport) : undefined
+    let x = group ? groupStartCenterX : startX
+    let y = group ? groupStartCenterY : startY
+    if (baseInitialized && movePointer) {
+      const start = viewport.toLocal(target.parent, tStartMouseX, tStartMouseY)
+      const current = viewport.toLocal(target.parent, movePointer.x, movePointer.y)
+      if (lock !== 'y') x += current.x - start.x
+      if (lock !== 'x') y += current.y - start.y
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return
+    }
+    const snapped = alt && store.guides.length ? snapMovePosition(target, x, y, lock, viewport) : undefined
     target.x = snapped?.position.x ?? x
     target.y = snapped?.position.y ?? y
     updateSnappedGuides(snapped?.guides)
@@ -2562,88 +2549,42 @@ function fitBackground() {
   sprite.y = h / 2
 }
 
-function applyBackgroundTexture(texture: PIXI.Texture) {
+function clearBackgroundSprite() {
+  backgroundSprite.value?.destroy({ texture: true, baseTexture: true })
+  backgroundSprite.value = null
+}
+
+async function loadBackground(url: string | null) {
+  const request = ++backgroundRequest
   if (!backgroundContainer) return
-  if (backgroundSprite.value) {
-    backgroundContainer.removeChild(backgroundSprite.value)
-    backgroundSprite.value.destroy({ texture: true, baseTexture: true })
-    backgroundSprite.value = null
-  }
-  const sprite = new PIXI.Sprite(texture)
-  sprite.anchor.set(0.5)
-  backgroundContainer.addChildAt(sprite, 0)
-  backgroundSprite.value = sprite
-  fitBackground()
-}
-
-async function loadBackground(url: string) {
-  if (!app || !backgroundContainer) return
-
   try {
-    const texture = await new Promise<PIXI.Texture>((resolve, reject) => {
-      const loader = new PIXI.Loader()
-      loader.add('background', toFileUrl(url), {
-        loadType: LoaderResource.LOAD_TYPE.IMAGE,
-      })
-      loader.onError.add((_, __, err) => {
-        console.error('PIXI Loader error:', err)
-        reject(err)
-      })
-      loader.load((_, resources) => {
-        if (resources.background?.texture) {
-          resolve(resources.background.texture)
-        } else {
-          const err = resources.background?.error || new Error('Failed to load background image')
-          console.error('Resource error:', err)
-          reject(err)
-        }
-      })
-    })
-    applyBackgroundTexture(texture)
+    const image = new Image()
+    image.src = url ? toFileUrl(url) : defaultBackgroundUrl
+    await image.decode()
+    if (request !== backgroundRequest || !app || !backgroundContainer) return
+
+    // 仅当前请求创建舞台独占的纹理，不占用立绘或默认图的共享缓存。
+    const texture = new PIXI.Texture(new PIXI.BaseTexture(image))
+    const sprite = new PIXI.Sprite(texture)
+    sprite.anchor.set(0.5)
+    clearBackgroundSprite()
+    backgroundContainer.addChildAt(sprite, 0)
+    backgroundSprite.value = sprite
+    fitBackground()
   } catch (err) {
-    console.error('Failed to load background image:', err)
+    if (request === backgroundRequest) console.error('Failed to load background image:', err)
   }
 }
 
-async function loadDefaultBackground() {
-  if (!app || !backgroundContainer) return
-  try {
-    const texture = await new Promise<PIXI.Texture>((resolve, reject) => {
-      const resolved = PIXI.Texture.from(defaultBackgroundUrl)
-      if (resolved.baseTexture.valid) {
-        resolve(resolved)
-        return
-      }
-      resolved.baseTexture.once('loaded', () => resolve(resolved))
-      resolved.baseTexture.once('error', (err) => reject(err))
-    })
-    applyBackgroundTexture(texture)
-  } catch (err) {
-    console.error('Failed to load default background:', err)
-  }
-}
-
-watch(
-  () => store.backgroundUrl,
-  async (url) => {
-    if (!backgroundContainer) return
-    if (url) {
-      await loadBackground(url)
-    } else await loadDefaultBackground()
-  },
-  { immediate: true }
-)
+watch(() => store.backgroundUrl, loadBackground, { flush: 'sync' })
 
 function dispose() {
   closeTargetMenu()
   stopObservingViewport?.()
   stopObservingViewport = null
 
-  if (backgroundSprite.value) {
-    backgroundSprite.value.parent?.removeChild(backgroundSprite.value)
-    backgroundSprite.value.destroy({ texture: true, baseTexture: true })
-    backgroundSprite.value = null
-  }
+  ++backgroundRequest
+  clearBackgroundSprite()
 
   for (const id of [...containersById.keys()]) {
     removeOne(id)

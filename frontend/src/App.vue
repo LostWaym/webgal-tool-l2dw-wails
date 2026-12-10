@@ -91,7 +91,10 @@ watch(() => store.selectedId, id => {
 const isTransforming = ref(false)
 const projectVisible = ref(false)
 const unsavedDialog = ref<InstanceType<typeof UnsavedProjectDialog>>()
-const project = usePreviewProjectDocument(() => unsavedDialog.value!.ask(), loadProject)
+const stage = ref<InstanceType<typeof Stage>>()
+const project = usePreviewProjectDocument(
+  () => unsavedDialog.value!.ask(), loadProject, () => stage.value?.hasPendingTransform ?? false,
+)
 const { dirty: projectDirty } = project
 let stopCloseListener: (() => void) | undefined
 const guideManagerVisible = ref(false)
@@ -240,7 +243,7 @@ onBeforeUnmount(() => {
     :style="{ '--preview-action-width': `${actionPanelWidth}px`, '--preview-list-width': `${modelListWidth}px`, '--preview-panel-edge-size': `${edgeSize}px` }"
   >
     <ModelList class="app__left" :project-dirty="projectDirty" :inert="autoHideLeftPanel && !leftPanelOpen ? '' : undefined" @resize="onPanelResize('left', $event)" @project="projectVisible = true" @guides="guideManagerVisible = true" @settings="settingsVisible = true" />
-    <Stage v-if="stageVisible" class="app__right" :interaction-disabled="focusVisible || guideManagerVisible || projectVisible" :guide-manager-visible="guideManagerVisible" />
+    <Stage v-if="stageVisible" ref="stage" class="app__right" :interaction-disabled="focusVisible || guideManagerVisible || projectVisible" :guide-manager-visible="guideManagerVisible" />
     <ModelActionPanel v-if="store.selectedId" :inert="autoHideRightPanel && !rightPanelOpen ? '' : undefined" @resize="onPanelResize('right', $event)" @open-motion-expression-settings="openMotionExpressionSettings" />
     <template v-if="!focusVisible && !isTransforming && !settingsVisible && !projectVisible && !guideManagerVisible">
       <button v-if="autoHideLeftPanel" type="button" class="app__edge-hint app__edge-hint--left" :class="{ 'is-pinned': leftPanelPinned }" :aria-pressed="leftPanelPinned" :aria-label="leftPanelPinned ? '左侧面板恢复自动隐藏' : '展开并固定左侧面板'" :title="leftPanelPinned ? '恢复自动隐藏' : '展开并固定左侧面板'" @click="togglePanelPin('left')">

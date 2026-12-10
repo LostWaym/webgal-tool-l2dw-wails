@@ -25,8 +25,28 @@ function wmdlSnapshot(config: WmdlConfig): string {
 function modelEditsSnapshot(model: WmdlModelItem): string {
   const overrides = (entries: InitParamEntry[]) => entries.filter(p => p.override !== undefined)
     .map(p => ({ id: p.id, override: p.override }))
-  return JSON.stringify({ motions: model.motions, expressions: model.expressions,
+  return JSON.stringify({ motions: serializeMotionGroups(model), expressions: model.expressions,
     params: overrides(model.initParams), parts: overrides(model.initOpacities) })
+}
+
+function motionGroups(model: WmdlModelItem): Record<string, any> {
+  return model.motionGroups ?? (model.isMoc3
+    ? model.rawJsonObject?.FileReferences?.Motions : model.rawJsonObject?.motions) ?? {}
+}
+
+function serializeMotionGroups(model: WmdlModelItem): Record<string, any> {
+  const groups = new Map(Object.entries(deepClone(motionGroups(model))))
+  for (const entry of model.motions) {
+    const list = groups.get(entry.name)
+    const first = Array.isArray(list) ? list[0] : undefined
+    if (first && typeof first === 'object') {
+      const key = first.File != null ? 'File' : first.file != null ? 'file' : model.isMoc3 ? 'File' : 'file'
+      if (typeof first[key] !== 'string' || first[key].trim() !== entry.path) first[key] = entry.path
+    } else {
+      groups.set(entry.name, [{ [model.isMoc3 ? 'File' : 'file']: entry.path }])
+    }
+  }
+  return Object.fromEntries(groups)
 }
 
 /** Editor-specific: output of `scanDirectory`. */
@@ -231,6 +251,7 @@ export const useWmdlModelEditorStore = defineStore('wmdlModelEditor', {
       model.name = name
 
       model.motions = []
+      delete model.motionGroups
       model.expressions = []
       model.initParams = []
       model.initOpacities = []
@@ -384,11 +405,19 @@ export const useWmdlModelEditorStore = defineStore('wmdlModelEditor', {
       const field = kind === 'motion' ? 'motions' : 'expressions'
       const items = model[field]
       if (!name) throw new Error('名称不能为空')
-      if (items.some((it) => it.name === name && !(it.path === path && it.name === oldName))) {
+      if (items.some((it) => it.name === name && !(it.path === path && it.name === oldName)) ||
+        (kind === 'motion' && name !== oldName && Object.hasOwn(motionGroups(model), name))) {
         throw new Error('名称已存在')
       }
       const item = items.find((it) => it.path === path && it.name === oldName)
-      if (item) { item.name = name; model[field] = sortByName(items) }
+      if (item) {
+        if (kind === 'motion') {
+          model.motionGroups = Object.fromEntries(Object.entries(motionGroups(model))
+            .map(([key, value]) => [key === oldName ? name : key, deepClone(value)]))
+        }
+        item.name = name
+        model[field] = sortByName(items)
+      }
     },
 
     /** Append a single motion entry to the selected model. */
@@ -448,6 +477,7 @@ export const useWmdlModelEditorStore = defineStore('wmdlModelEditor', {
       const m = this.selectedModel
       if (!m) return
       m.motions = []
+      m.motionGroups = {}
     },
 
     /** Clear all expressions on the selected model. */
@@ -468,6 +498,7 @@ export const useWmdlModelEditorStore = defineStore('wmdlModelEditor', {
       for (const target of this.currentWmdl.models) {
         if (target.id === src.id) continue
         const targetBase = pathDirname(target.jsonAbsPath)
+        target.motionGroups = {}
         target.motions = items.map((it) => ({
           name: it.name,
           path: pathRelative(targetBase, pathCombine(srcBase, it.path)),
@@ -494,7 +525,9 @@ export const useWmdlModelEditorStore = defineStore('wmdlModelEditor', {
     /** Remove a single motion. Matches both `name` and `path` to avoid deleting a same-named entry. */
     removeMotion(name: string, path: string): void {
       const m = this.selectedModel
-      if (!m) return
+      if (!m || !m.motions.some((it) => it.name === name && it.path === path)) return
+      m.motionGroups = deepClone(motionGroups(m))
+      delete m.motionGroups[name]
       m.motions = m.motions.filter((it) => !(it.name === name && it.path === path))
     },
 
@@ -541,21 +574,13 @@ export const useWmdlModelEditorStore = defineStore('wmdlModelEditor', {
         if (!out.FileReferences || typeof out.FileReferences !== 'object') {
           out.FileReferences = {}
         }
-        const motionsObj: Record<string, Array<{ File: string }>> = {}
-        for (const m of item.motions) {
-          motionsObj[m.name] = [{ File: m.path }]
-        }
-        out.FileReferences.Motions = motionsObj
+        out.FileReferences.Motions = serializeMotionGroups(item)
         out.FileReferences.Expressions = item.expressions.map((e) => ({
           Name: e.name,
           File: e.path,
         }))
       } else {
-        const motionsObj: Record<string, Array<{ file: string }>> = {}
-        for (const m of item.motions) {
-          motionsObj[m.name] = [{ file: m.path }]
-        }
-        out.motions = motionsObj
+        out.motions = serializeMotionGroups(item)
         out.expressions = item.expressions.map((e) => ({
           name: e.name,
           file: e.path,
@@ -579,6 +604,7 @@ export const useWmdlModelEditorStore = defineStore('wmdlModelEditor', {
       const obj = this.serializeModelToJson(item)
       const content = JSON.stringify(obj, null, 2)
       await SaveModelJsonFile(item.jsonAbsPath, content)
+      item.motionGroups = item.isMoc3 ? obj.FileReferences.Motions : obj.motions
       this.savedModelSnapshots[item.id] = modelEditsSnapshot(item.isMoc3
         ? { ...item, initParams: [], initOpacities: [] } : item)
       return { path: item.jsonAbsPath }

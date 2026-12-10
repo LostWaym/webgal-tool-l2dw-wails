@@ -4,16 +4,40 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { Worker as NodeWorker } from 'node:worker_threads'
 import { build } from 'esbuild'
+
+// Run the browser worker in a real Node thread with the same transferable messages.
+const mainUrl = new URL('../src/utils/gifRender.ts', import.meta.url)
+const workerUrl = new URL('./gifEncode.worker.ts', mainUrl)
+const worker = await build({
+  entryPoints: [fileURLToPath(workerUrl)], bundle: true, write: false, format: 'iife',
+})
+const workerScript = `
+const { parentPort } = require('node:worker_threads')
+globalThis.self = { postMessage: (data, options) => parentPort.postMessage(data, options.transfer) }
+${worker.outputFiles[0].text}
+parentPort.on('message', data => self.onmessage({ data }))
+`
+globalThis.Worker = class extends NodeWorker {
+  constructor(url) {
+    assert.equal(url.href, workerUrl.href)
+    super(workerScript, { eval: true })
+    this.on('message', data => this.onmessage?.({ data }))
+    this.on('error', error => this.onerror?.(error))
+    this.on('messageerror', error => this.onmessageerror?.(error))
+  }
+}
 
 // Keep the real animation sampler and encoder. Only the desktop model APIs
 // imported by unused motion-editor store actions are unavailable in Node.
 const { outputFiles } = await build({
-  entryPoints: [fileURLToPath(new URL('../src/utils/gifRender.ts', import.meta.url))],
+  entryPoints: [fileURLToPath(mainUrl)],
   bundle: true,
   write: false,
   format: 'esm',
-  define: { 'process.env.NODE_ENV': '"production"' },
+  define: { 'process.env.NODE_ENV': '"production"', 'import.meta.url': JSON.stringify(mainUrl.href) },
+  external: ['../../wailsjs/go/main/App'],
   plugins: [{
     name: 'isolate-model-preview',
     setup(build) {
@@ -59,7 +83,7 @@ async function exportFrames(sequence, fps, interframeDiff) {
   const { blob, frameCount } = await renderLanimToGif(bridge, lanim, {
     startFrame: 0, endFrame: sequence.length - 1, animFps: fps, outFps: fps,
     outputWidth: 2, bgColor: '#ffffff', repeat: 0, colors: 128, interframeDiff,
-  }, () => {}, () => false)
+  }, () => {}, new AbortController().signal)
   const decoded = JSON.parse(execFileSync(process.env.PYTHON || 'python3', ['-c', decode], {
     input: Buffer.from(await blob.arrayBuffer()), encoding: 'utf8',
   }))

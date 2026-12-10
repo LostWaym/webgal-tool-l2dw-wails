@@ -5,7 +5,7 @@ import { LoaderResource } from 'pixi.js'
 import { OutlineFilter } from 'pixi-filters'
 import { Live2DModel } from 'pixi-live2d-display-webgal'
 import { useModelStore } from '../../stores/previewStore'
-import type { FigureGroupEntry, FocusState } from '../../stores/previewStore'
+import type { FigureGroupEntry, FocusState, ModelEntry } from '../../stores/previewStore'
 import { toFileUrl } from '../../path_utils'
 import { L2dwContainer } from '../../live2d/L2dwContainer'
 import { SpecialId, MIN_CAMERA_SCALE } from '../../live2d/specialIds'
@@ -1230,6 +1230,8 @@ async function init() {
   })
   app.ticker.maxFPS = frameRateLimit.value
   previewRuntime.app = app
+  previewRuntime.live2dModels = live2dById
+  previewRuntime.modelWrappers = containersById
   previewRuntime.previewStore = useModelStore()
 
   // The plugin's auto-update reads window.PIXI.Ticker.
@@ -1477,16 +1479,11 @@ watch(
     const newSet = new Set(newIds)
     const oldSet = new Set(oldIds ?? [])
 
-    for (const id of newIds) {
-      if (!oldSet.has(id) && !containersById.has(id)) {
-        await loadOne(id)
-      }
+    for (const id of oldSet) {
+      if (!newSet.has(id)) removeOne(id)
     }
-
-    for (const id of oldIds ?? []) {
-      if (!newSet.has(id)) {
-        removeOne(id)
-      }
+    for (const id of newIds) {
+      if (!oldSet.has(id) && !containersById.has(id)) await loadOne(id)
     }
   },
   { immediate: true },
@@ -1604,27 +1601,43 @@ async function restoreLoadedFigure(id: string) {
   if (entry.kind !== 'live2d') return
   store.applyFocusAndBlinkToModels(id)
   if (entry.playing.motion) await store.playMotion(id, entry.playing.motion.group, entry.playing.motion.index, entry.playing.motion.name)
-  if (entry.playing.expression) await store.playExpression(id, entry.playing.expression.index, entry.playing.expression.name)
+  if (entry.playing.expression && isCurrentFigure(entry, wrapper)) {
+    await store.playExpression(id, entry.playing.expression.index, entry.playing.expression.name)
+  }
+}
+
+function isCurrentFigure(entry: ModelEntry, wrapper?: L2dwContainer) {
+  return !!app && !wrapper?.destroyed && store.models.includes(entry)
+}
+
+async function buildFigure(entry: ModelEntry) {
+  if (entry.kind === 'image' ? !entry.imageUrl : !entry.wmdlModels?.length) return
+  const wrapper = new L2dwContainer()
+  figureContainer!.addChild(wrapper)
+  containersById.set(entry.id, wrapper)
+  try {
+    if (entry.kind === 'image') await loadImageFigure(entry, wrapper)
+    else await loadWmdlModels(entry, wrapper)
+  } catch (err) {
+    if (isCurrentFigure(entry, wrapper)) {
+      removeOne(entry.id)
+      throw err
+    }
+  }
+  return wrapper
 }
 
 async function loadOne(id: string) {
-  if (!app) return
-  const entry = store.models.find((m) => m.id === id)
-  if (!entry) return
-
+  const entry = store.models.find(m => m.id === id)
+  if (!app || !entry || containersById.has(id)) return
   try {
-    if (entry.kind === 'image') {
-      await loadImageFigure(entry)
-    } else {
-      await loadWmdlModels(entry)
-    }
-
+    const wrapper = await buildFigure(entry)
+    if (!isCurrentFigure(entry, wrapper)) return
     try { await restoreLoadedFigure(id) }
     catch (err) { console.warn('Failed to restore figure state:', err) }
-    store.selectedId = id
+    if (isCurrentFigure(entry, wrapper)) store.selectedId = id
   } catch (err) {
     console.error('Failed to load figure:', err)
-    removeOne(id)
   }
 }
 
@@ -1633,14 +1646,7 @@ async function loadOne(id: string) {
  * 让 sprite 在 stageMain 坐标系下被等比缩放至长边刚好贴齐 STAGE 边界，
  * 再交给外层 wrapper 接管用户主动的 x/y/scale/rotation/alpha。
  */
-async function loadImageFigure(entry: NonNullable<ReturnType<typeof store.models.find>>) {
-  if (!app || !entry.imageUrl) return
-
-  const wrapper = new L2dwContainer()
-  figureContainer?.addChild(wrapper)
-  containersById.set(entry.id, wrapper)
-  previewRuntime.modelWrappers = containersById
-
+async function loadImageFigure(entry: ModelEntry, wrapper: L2dwContainer) {
   // 等待图片纹理加载完成再读取尺寸
   const texture = await new Promise<PIXI.Texture>((resolve, reject) => {
     const loader = new PIXI.Loader()
@@ -1654,6 +1660,7 @@ async function loadImageFigure(entry: NonNullable<ReturnType<typeof store.models
     })
   })
 
+  if (wrapper.destroyed) return
   const sprite = new PIXI.Sprite(texture)
   sprite.anchor.set(0.5)
   // FitInside: 长边贴齐 stage 边界，整体不被裁剪
@@ -1674,16 +1681,10 @@ async function loadImageFigure(entry: NonNullable<ReturnType<typeof store.models
   store.applyFilterToContainer(entry.id, wrapper)
 }
 
-async function loadWmdlModels(entry: NonNullable<ReturnType<typeof store.models.find>>) {
-  const wmdlModels = entry.wmdlModels ?? []
-  if (wmdlModels.length === 0) return
-
-  // 创建主 wrapper（wmdl 整体容器）
-  const mainWrapper = new L2dwContainer()
+async function loadWmdlModels(entry: ModelEntry, mainWrapper: L2dwContainer) {
+  const wmdlModels = entry.wmdlModels
   mainWrapper.setBasePosition(STAGE_WIDTH / 2, STAGE_HEIGHT / 2)
-  mainWrapper.pivot.set(0, STAGE_HEIGHT / 2);
-  figureContainer?.addChild(mainWrapper)
-  containersById.set(entry.id, mainWrapper)
+  mainWrapper.pivot.set(0, STAGE_HEIGHT / 2)
 
   // 同步 state 到 container
   if (entry.state) {
@@ -1708,6 +1709,10 @@ async function loadWmdlModels(entry: NonNullable<ReturnType<typeof store.models.
       ...(overrideBounds ? { overWriteBounds: { x0: overrideBounds[0], y0: overrideBounds[1], x1: overrideBounds[2], y1: overrideBounds[3] } } : {}),
     })
 
+    if (mainWrapper.destroyed) {
+      model.destroy()
+      return
+    }
     const scaleX = STAGE_WIDTH / model.width
     const scaleY = STAGE_HEIGHT / model.height
     const targetScale = Math.min(scaleX, scaleY) * 1.25
@@ -1728,13 +1733,6 @@ async function loadWmdlModels(entry: NonNullable<ReturnType<typeof store.models.
     subModelIds.push(wmdlModel.id)
   }
 
-  // 存储子模型 ID 映射
-  previewRuntime.wmdlSubModels.set(entry.id, { subModelIds, mainWrapper })
-
-  // 暴露给外部组件访问
-  previewRuntime.live2dModels = live2dById
-  previewRuntime.modelWrappers = containersById
-
   // 新建 wrapper 立即同步滤镜（按当前 rootContainer.scale 补偿）
   store.applyFilterToContainer(entry.id, mainWrapper)
 }
@@ -1751,24 +1749,25 @@ async function reloadOne(id: string) {
   reloadingModels.add(id)
 
   let restoreSelection = false
-  let rebuilding = false
+  let wrapper: L2dwContainer | undefined
   try {
     const hasConfigFile = !!entry.wmdlConfig?.wmdlFilePath
     if (hasConfigFile && !(await store.reloadWmdlConfig(id))) throw new Error('未找到模型配置文件')
+    if (!isCurrentFigure(entry)) return
     restoreSelection = store.selectedId === id
     if (restoreSelection) store.selectedId = null
     removeOne(id)
-    rebuilding = true
-    await loadWmdlModels(entry)
+    wrapper = await buildFigure(entry)
+    if (!isCurrentFigure(entry, wrapper)) return
     await restoreLoadedFigure(id)
-    rebuilding = false
+    if (!isCurrentFigure(entry, wrapper)) return
     msg.success(hasConfigFile ? '已从磁盘重新加载配置' : '已重新加载 Live2D 模型')
   } catch (error) {
-    if (rebuilding) removeOne(id)
+    if (wrapper && isCurrentFigure(entry, wrapper)) removeOne(id)
     msg.error(`重载模型失败：${error}`)
   } finally {
     reloadingModels.delete(id)
-    if (restoreSelection && store.selectedId === null && store.models.some(model => model.id === id)) {
+    if (restoreSelection && store.selectedId === null && isCurrentFigure(entry)) {
       store.selectedId = id
     }
   }
@@ -1776,26 +1775,15 @@ async function reloadOne(id: string) {
 
 function removeOne(id: string) {
   clearTargetOutline(id)
-  const entry = store.models.find((m) => m.id === id)
-  // 图片立绘不走 wmdlSubModels
-  if (entry?.kind !== 'image') {
-    const wmdlInfo = previewRuntime.wmdlSubModels.get(id)
-    wmdlInfo?.subModelIds.forEach((subId: string) => {
-      live2dById.delete(subId)
-    })
+  const wrapper = containersById.get(id)
+  if (!wrapper) return
+  const wmdl = previewRuntime.wmdlSubModels.get(id)
+  if (wmdl?.mainWrapper === wrapper) {
+    for (const subId of wmdl.subModelIds) live2dById.delete(subId)
     previewRuntime.wmdlSubModels.delete(id)
   }
-
-  const wrapper = containersById.get(id)
-  if (wrapper) {
-    figureContainer?.removeChild(wrapper)
-    wrapper.destroy({ children: true })
-    containersById.delete(id)
-  }
-
-  // 更新全局引用
-  previewRuntime.live2dModels = live2dById
-  previewRuntime.modelWrappers = containersById
+  containersById.delete(id)
+  wrapper.destroy({ children: true })
 }
 
 // Pixi v6's pointer events go through the InteractionManager plugin and use

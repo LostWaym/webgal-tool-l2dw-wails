@@ -91,6 +91,7 @@ type GuideMode = 'none' | 'delete' | GuideAxis
 const transformMode = ref<TransformMode>('none')
 const axisLock = ref<AxisLock>('none')
 const isTransforming = computed(() => transformMode.value !== 'none')
+defineExpose({ hasPendingTransform: computed(() => isTransforming.value && transformMode.value !== 'l') })
 const guideMode = ref<GuideMode>('none')
 const guideCandidate = shallowRef<PreviewGuide>()
 const snappedGuides = shallowRef<readonly PreviewGuide[]>([])

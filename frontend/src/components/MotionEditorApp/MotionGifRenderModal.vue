@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
  * GIF 渲染模态：配置输出 fps（决定采样步长）/帧范围/尺寸/底色等参数，
- * 点击渲染后逐帧抓取预览视口 → gif.js 编码 → 保存对话框选路径落盘。
+ * 点击渲染后逐帧抓取预览视口 → GIF 编码 → 保存对话框选路径落盘。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import ThemeSelect from '../common/ThemeSelect.vue'
 import NumberInput from '../common/NumberInput.vue'
 import { choosePath } from '../../utils/fileDialog'
@@ -55,11 +55,19 @@ const repeatOptions = [
 ]
 const colorOptions = [256, 128, 64, 32].map(value => ({ value, label: String(value) }))
 
-const rendering = ref(false)
-let abortFlag = false
+let activeRender: AbortController | null = null
+const writingFile = ref(false)
+
+onBeforeUnmount(() => {
+  if (!activeRender) return
+  activeRender.abort()
+  activeRender = null
+  state.rendering = false
+  resetProgress()
+})
 
 async function onRender() {
-  if (rendering.value) return
+  if (activeRender) return
   const bridge = getBridge()
   if (!bridge) {
     msg.error('预览桥接未就绪')
@@ -69,9 +77,11 @@ async function onRender() {
     msg.warning('采样帧数为 0，请检查帧范围与输出 fps')
     return
   }
-  rendering.value = true
+  const controller = new AbortController()
+  const { signal } = controller
+  activeRender = controller
   state.rendering = true
-  abortFlag = false
+  let saved = false
   const startedPlayhead = store.playhead
   try {
     const vp = bridge.getViewportPixelSize()
@@ -96,16 +106,14 @@ async function onRender() {
         interframeDiff: state.interframeDiff,
       },
       (p) => setProgress(p.phase, p.percent, p.label),
-      () => abortFlag,
+      signal,
       store.composerDefOf,
     )
-    if (!result) {
-      msg.info('渲染已中止')
-      return
-    }
+    if (!result || signal.aborted) return
 
     const defaultName = `${store.lanim.name || 'animation'}.gif`
     const picked = await choosePath(() => SaveGifFileDialog(defaultName), 'file', { silentOnCancel: true })
+    if (signal.aborted) return
     if (!picked) {
       msg.info('已取消保存（渲染结果已丢弃）')
       return
@@ -116,23 +124,30 @@ async function onRender() {
       fr.onerror = () => reject(fr.error)
       fr.readAsDataURL(result.blob)
     })
+    if (signal.aborted) return
     const base64 = dataUrl.split(',')[1] ?? ''
+    writingFile.value = true
     await WriteBase64File(picked, base64)
+    if (signal.aborted) return
+    saved = true
     msg.success(`GIF 已导出：${picked}（${result.frameCount} 帧 / ${result.width}×${result.height}）`)
-    close()
   } catch (err) {
-    msg.error(`渲染失败：${err instanceof Error ? err.message : String(err)}`)
+    if (!signal.aborted) msg.error(`渲染失败：${err instanceof Error ? err.message : String(err)}`)
   } finally {
-    rendering.value = false
-    state.rendering = false
-    resetProgress()
-    // 恢复渲染前的播放头画面
-    store.playhead = startedPlayhead
+    if (activeRender === controller) {
+      activeRender = null
+      writingFile.value = false
+      state.rendering = false
+      resetProgress()
+      store.playhead = startedPlayhead
+      if (signal.aborted) msg.info('渲染已中止')
+      if (saved) close()
+    }
   }
 }
 
 function onAbort() {
-  abortFlag = true
+  if (!writingFile.value) activeRender?.abort()
 }
 </script>
 
@@ -265,7 +280,7 @@ function onAbort() {
 
           <footer class="mgr-modal__footer">
             <button v-if="!state.rendering" type="button" class="mgr-btn" @click="close">取消</button>
-            <button v-else type="button" class="mgr-btn" @click="onAbort">中止</button>
+            <button v-else type="button" class="mgr-btn" :disabled="writingFile" @click="onAbort">中止</button>
             <button
               type="button"
               class="mgr-btn mgr-btn--primary"

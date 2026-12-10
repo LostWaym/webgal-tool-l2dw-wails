@@ -1067,7 +1067,7 @@ let isMiddleDown = false
 let lastMouseX = 0
 let lastMouseY = 0
 
-function getGuideViewport() {
+function getStageViewport() {
   if (!app || !rootContainer || !frameContainer) return
   const frame = frameContainer
   const rect = app.view.getBoundingClientRect()
@@ -1078,19 +1078,19 @@ function getGuideViewport() {
     frame,
     cssScale: { x: cssX, y: cssY },
     pixels: { x: cssX * rootContainer.scale.x, y: cssY * rootContainer.scale.y },
-    toFrame: (clientX: number, clientY: number) => frame.toLocal(
+    toLocal: (target: PIXI.Container, clientX: number, clientY: number) => target.toLocal(
       new PIXI.Point((clientX - rect.left) / cssX, (clientY - rect.top) / cssY),
     ),
   }
 }
 
-type GuideViewport = NonNullable<ReturnType<typeof getGuideViewport>>
+type StageViewport = NonNullable<ReturnType<typeof getStageViewport>>
 
 function getParentMoveAnchor(target: PIXI.Container, x = target.x, y = target.y) {
   return { x: target.position.x + (x - target.x), y: target.position.y + (y - target.y) }
 }
 
-function snapMovePosition(target: PIXI.Container, x: number, y: number, lock: AxisLock, viewport: GuideViewport) {
+function snapMovePosition(target: PIXI.Container, x: number, y: number, lock: AxisLock, viewport: StageViewport) {
   const parent = target.parent
   if (!parent) return
   const { frame, pixels } = viewport
@@ -1118,13 +1118,13 @@ function snapMovePosition(target: PIXI.Container, x: number, y: number, lock: Ax
   }
 }
 
-function updateMoveCrosshair(target?: PIXI.Container, viewport?: GuideViewport) {
+function updateMoveCrosshair(target?: PIXI.Container, viewport?: StageViewport) {
   const crosshair = moveCrosshair
   if (!crosshair) return
   crosshair.visible = false
   if (!isMoveAltActive.value) return
   target ??= getTransformTarget()
-  viewport ??= getGuideViewport()
+  viewport ??= getStageViewport()
   if (!target?.parent || !viewport) return
 
   const anchor = target.parent.toGlobal(getParentMoveAnchor(target))
@@ -1140,7 +1140,7 @@ function drawGuides() {
   if (!graphics) return
   graphics.visible = guidesVisible.value
   if (!graphics.visible) return
-  const viewport = getGuideViewport()
+  const viewport = getStageViewport()
   if (!viewport) return
   const unit = 1 / Math.min(viewport.pixels.x, viewport.pixels.y)
   const candidate = guideCandidate.value
@@ -1818,12 +1818,12 @@ function attachDomHandlers() {
 
   const editGuideAtPointer = (commit = false) => {
     const mode = guideMode.value
-    const viewport = mode !== 'none' && guidePointer ? getGuideViewport() : undefined
+    const viewport = mode !== 'none' && guidePointer ? getStageViewport() : undefined
     if (mode === 'none' || !guidePointer || !viewport) {
       guideCandidate.value = undefined
       return
     }
-    const point = viewport.toFrame(guidePointer.x, guidePointer.y)
+    const point = viewport.toLocal(viewport.frame, guidePointer.x, guidePointer.y)
     const candidate = mode === 'delete'
       ? hitPreviewGuide(store.guides, point, viewport.pixels, guideOverflow.value)
       : placePreviewGuide(mode, point)
@@ -1849,28 +1849,26 @@ function attachDomHandlers() {
   }
 
   function applyMove(alt: boolean) {
-    if (!rootContainer || !store.selectedId) {
-      updateSnappedGuides()
-      updateMoveCrosshair()
-      return
-    }
     const id = store.selectedId
-    const group = isFigureGroupId(id)
     const target = getTransformTarget()
-    if (!target) {
+    const viewport = getStageViewport()
+    if (!id || !target?.parent || !viewport) {
       updateSnappedGuides()
       updateMoveCrosshair()
       return
     }
-    const originX = group ? groupStartCenterX : startX
-    const originY = group ? groupStartCenterY : startY
-    const pointer = baseInitialized ? movePointer : undefined
-    const scale = rootContainer.scale.x
+    const group = isFigureGroupId(id)
     const lock = axisLock.value
-    const x = originX + (pointer && lock !== 'y' ? (pointer.x - tStartMouseX) / scale : 0)
-    const y = originY + (pointer && lock !== 'x' ? (pointer.y - tStartMouseY) / scale : 0)
-    const viewport = isMoveAltActive.value ? getGuideViewport() : undefined
-    const snapped = alt && viewport && store.guides.length ? snapMovePosition(target, x, y, lock, viewport) : undefined
+    let x = group ? groupStartCenterX : startX
+    let y = group ? groupStartCenterY : startY
+    if (baseInitialized && movePointer) {
+      const start = viewport.toLocal(target.parent, tStartMouseX, tStartMouseY)
+      const current = viewport.toLocal(target.parent, movePointer.x, movePointer.y)
+      if (lock !== 'y') x += current.x - start.x
+      if (lock !== 'x') y += current.y - start.y
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return
+    }
+    const snapped = alt && store.guides.length ? snapMovePosition(target, x, y, lock, viewport) : undefined
     target.x = snapped?.position.x ?? x
     target.y = snapped?.position.y ?? y
     updateSnappedGuides(snapped?.guides)

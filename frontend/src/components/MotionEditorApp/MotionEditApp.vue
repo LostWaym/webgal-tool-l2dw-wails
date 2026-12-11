@@ -71,7 +71,7 @@ watch(stageRef, (stage) => {
           ;(m as any).update?.(FIXED_DT)
         }
       },
-      captureViewportFrame: (bg, w, h) => preview.captureViewportFrame(bg, w, h),
+      captureViewportFrame: (bg, w, h, target) => preview.captureViewportFrame(bg, w, h, target),
       getViewportPixelSize: () => preview.getViewportPixelSize(),
     })
   } else {

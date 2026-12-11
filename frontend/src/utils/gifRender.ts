@@ -1,4 +1,6 @@
-import type { GifEncodeMessage, GifEncodeRequest } from './gifEncode.worker'
+import type { GifEncodeMessage, GifEncodeRequest, GifWorkerRequest } from './gifEncode.worker'
+import { GIF_RGBA_BUDGET_BYTES, paletteFrameIndices, openGifFrameDirectory, deleteGifFrameDirectory } from './gifFrameStore'
+import { createGifReadback } from './gifCapture'
 import { sampleLanim, type LanimFile } from '../stores/motionEditor'
 import type { ComposerDef } from './motionComposors'
 import type { ParamCalc } from '../stores/wmdlTypes'
@@ -7,8 +9,8 @@ import type { ParamCalc } from '../stores/wmdlTypes'
 export interface GifCaptureBridge {
   /** 逐帧写参数并驱动模型 update 求值。 */
   applyParameters(params: Array<{ id: string; val: number; calc: ParamCalc }>): void
-  /** 抓取当前视口画面到指定尺寸的离屏 canvas。 */
-  captureViewportFrame(bgColor: string, targetW: number, targetH: number): HTMLCanvasElement | null
+  /** 抓取指定尺寸画面；提供 targetCanvas 时复用调用方的画布。 */
+  captureViewportFrame(bgColor: string, targetW: number, targetH: number, targetCanvas?: HTMLCanvasElement): HTMLCanvasElement | null
   /** 视口画布像素尺寸（含 DPR）。 */
   getViewportPixelSize(): { width: number; height: number } | null
 }
@@ -83,70 +85,123 @@ export async function renderLanimToGif(
   const frames = computeSampleFrames(opts.startFrame, opts.endFrame, opts.animFps, opts.outFps)
   if (!frames.length) throw new Error('采样帧列表为空，请检查帧范围')
 
-  // ── 阶段1：抓帧（RGBA 数据） ──────────────────────────────────────────────
-  const frameData: Uint8ClampedArray[] = []
-  for (let i = 0; i < frames.length; i++) {
-    if (signal.aborted) return null
-    const frame = frames[i]
-    const sampled = sampleLanim(lanim, frame, composerDefOf)
-    const params: Array<{ id: string; val: number; calc: ParamCalc }> = []
-    sampled.forEach((val, id) => params.push({ id, val, calc: 'set' }))
-    bridge.applyParameters(params)
-    const canvas = bridge.captureViewportFrame(opts.bgColor, outW, outH)
-    if (!canvas) throw new Error(`第 ${i + 1} 帧抓取失败`)
-    const ctx = canvas.getContext('2d')!
-    frameData.push(ctx.getImageData(0, 0, outW, outH).data)
-    if (i % 4 === 3) {
-      await new Promise((r) => setTimeout(r, 0))
-      if (signal.aborted) return null
-    }
-    onProgress({
-      phase: 'capture',
-      percent: (i + 1) / frames.length,
-      label: `抓帧 ${i + 1}/${frames.length}`,
-    })
+  const frameBytes = outW * outH * 4
+  const paletteFrames = paletteFrameIndices(frames.length).length
+  if (!Number.isSafeInteger(frameBytes)) throw new Error('输出尺寸无效')
+  // 内存路径保守预留转移前的外部后备区，不能把发送方 detached 当作已释放。
+  const spill = (frames.length * 2 + paletteFrames) * frameBytes > GIF_RGBA_BUDGET_BYTES
+  // 暂存路径：画布 + 两张固定纹理 + 一张往返缓冲 + I/O 副本；调色区 + 两个读取槽 + I/O 副本。
+  if (spill && Math.max(5, paletteFrames + 3) * frameBytes > GIF_RGBA_BUDGET_BYTES) {
+    throw new Error(`当前尺寸的全局调色所需 RGBA 超过 ${GIF_RGBA_BUDGET_BYTES / 1024 / 1024} MiB 预算，无法导出`)
   }
-
-  // ── 阶段2：全局调色板索引化 + 去重/差分 + 编码 ────────────────────────────
-  if (signal.aborted) return null
-  const worker = new Worker(new URL('./gifEncode.worker.ts', import.meta.url), { type: 'module' })
-  let onAbort: () => void
-  try {
-    return await new Promise<GifRenderResult | null>((resolve, reject) => {
-      onAbort = () => resolve(null)
-      signal.addEventListener('abort', onAbort)
-      worker.onerror = (event) => reject(new Error(event.message || 'GIF 编码失败'))
-      worker.onmessageerror = () => reject(new Error('无法读取 GIF 编码结果'))
-      worker.onmessage = ({ data }: MessageEvent<GifEncodeMessage>) => {
-        if (signal.aborted) return
-        try {
-          if (data.type === 'progress') {
-            onProgress({
-              phase: 'encode',
-              percent: data.end / frames.length,
-              label: data.end ? `索引化 ${data.end}/${frames.length}` : '构建调色板',
-            })
-          } else {
-            resolve({
-              blob: new Blob([data.bytes], { type: 'image/gif' }),
-              frameCount: data.frameCount,
-              width: outW,
-              height: outH,
-            })
-          }
-        } catch (err) {
-          reject(err)
-        }
-      }
-      const request: GifEncodeRequest = {
-        frameData, width: outW, height: outH, outFps: opts.outFps,
-        colors: opts.colors, interframeDiff: opts.interframeDiff, repeat: opts.repeat,
-      }
-      worker.postMessage(request, frameData.map(pixels => pixels.buffer))
+  if (spill && typeof navigator.storage?.getDirectory !== 'function') {
+    throw new Error('当前浏览器不支持私有文件暂存，无法在预算内导出')
+  }
+  const captureCanvas = typeof document === 'undefined' ? undefined : document.createElement('canvas')
+  captureCanvas?.getContext('2d', { willReadFrequently: true })
+  let readback: ReturnType<typeof createGifReadback> | null = null
+  let scratch: Uint8ClampedArray | undefined
+  const frameData: Uint8ClampedArray[] = []
+  const directoryName = spill ? `l2dw-gif-${Date.now()}-${Math.random().toString(36).slice(2)}` : null
+  let worker: Worker | null = null
+  let onAbort: (() => void) | null = null
+  let pending: { resolve: (message: GifEncodeMessage | null) => void; reject: (err: Error) => void } | null = null
+  let workerError: Error | null = null
+  const startRequest: GifEncodeRequest = {
+    type: 'start', source: directoryName
+      ? { kind: 'files', directory: directoryName, frameCount: frames.length }
+      : { kind: 'memory', frames: frameData },
+    width: outW, height: outH, outFps: opts.outFps,
+    colors: opts.colors, interframeDiff: opts.interframeDiff, repeat: opts.repeat,
+  }
+  const fail = (err: Error) => { workerError = err; pending?.reject(err); pending = null }
+  function startWorker() {
+    const encoder = new Worker(new URL('./gifEncode.worker.ts', import.meta.url), { type: 'module' })
+    worker = encoder
+    onAbort = () => { pending?.resolve(null); pending = null }
+    signal.addEventListener('abort', onAbort)
+    encoder.onerror = event => fail(new Error(event.message || 'GIF 编码失败'))
+    encoder.onmessageerror = () => fail(new Error('无法读取 GIF 编码结果'))
+    encoder.onmessage = ({ data }: MessageEvent<GifEncodeMessage>) => {
+      if (signal.aborted) return
+      try {
+        if (data.type === 'progress') {
+          onProgress({ phase: 'encode', percent: data.end / frames.length,
+            label: data.end ? `索引化 ${data.end}/${frames.length}` : '构建调色板' })
+        } else if (data.type === 'error') fail(new Error(data.message))
+        else { pending?.resolve(data); pending = null }
+      } catch (err) { fail(err instanceof Error ? err : new Error(String(err))) }
+    }
+  }
+  async function exchange(message: GifWorkerRequest, expected: 'ready' | 'stored' | 'done', transfer: Transferable[] = []): Promise<GifEncodeMessage | null> {
+    if (signal.aborted) return null
+    if (workerError) throw workerError
+    const response = await new Promise<GifEncodeMessage | null>((resolve, reject) => {
+      pending = { resolve, reject }
+      worker!.postMessage(message, transfer)
     })
+    if (response && response.type !== expected) throw new Error('GIF 编码响应顺序错误')
+    return response
+  }
+  try {
+    if (signal.aborted) return null
+    if (directoryName) {
+      await openGifFrameDirectory(directoryName, true)
+      if (signal.aborted) return null
+      startWorker()
+      if (!await exchange(startRequest, 'ready')) return null
+      readback = createGifReadback(outW, outH)
+      scratch = new Uint8ClampedArray(frameBytes)
+    }
+    for (let i = 0; i < frames.length; i++) {
+      if (signal.aborted) return null
+      const sampled = sampleLanim(lanim, frames[i], composerDefOf)
+      const params: Array<{ id: string; val: number; calc: ParamCalc }> = []
+      sampled.forEach((val, id) => params.push({ id, val, calc: 'set' }))
+      bridge.applyParameters(params)
+      const canvas = bridge.captureViewportFrame(opts.bgColor, outW, outH, captureCanvas)
+      if (!canvas) throw new Error(`第 ${i + 1} 帧抓取失败`)
+      try {
+        const ctx = canvas.getContext('2d')
+        if (!ctx) throw new Error('无法读取抓帧画布')
+        const pixels = readback ? readback.read(canvas, scratch!) : ctx.getImageData(0, 0, outW, outH).data
+        if (directoryName) {
+          const stored = await exchange({ type: 'frame', index: i, pixels }, 'stored', [pixels.buffer])
+          if (!stored || stored.type !== 'stored') return null
+          scratch = stored.pixels
+        } else frameData.push(pixels)
+      } finally { if (canvas !== captureCanvas) canvas.width = canvas.height = 0 }
+      if (i % 4 === 3) {
+        await new Promise((r) => setTimeout(r, 0))
+        if (signal.aborted) return null
+      }
+      onProgress({ phase: 'capture', percent: (i + 1) / frames.length, label: `抓帧 ${i + 1}/${frames.length}` })
+    }
+    if (signal.aborted) return null
+    readback?.dispose()
+    if (captureCanvas) captureCanvas.width = captureCanvas.height = 0
+    if (!worker) startWorker()
+    const done = directoryName
+      ? await exchange({ type: 'encode', scratch }, 'done', [scratch!.buffer])
+      : await exchange(startRequest, 'done', frameData.map(pixels => pixels.buffer))
+    if (!done || done.type !== 'done') return null
+    return { blob: new Blob([done.bytes], { type: 'image/gif' }), frameCount: done.frameCount, width: outW, height: outH }
+  } catch (err) {
+    if (signal.aborted) return null
+    throw err
   } finally {
-    signal.removeEventListener('abort', onAbort!)
-    worker.onmessage = worker.onmessageerror = worker.onerror = null
-    worker.terminate()
+    if (onAbort) signal.removeEventListener('abort', onAbort)
+    if (worker) {
+      const encoder = worker as Worker
+      encoder.onmessage = encoder.onmessageerror = encoder.onerror = null
+      if (scratch?.byteLength) {
+        try { encoder.postMessage({ type: 'dispose', pixels: scratch }, [scratch.buffer]) } catch { /* Worker 可能已失败。 */ }
+      }
+      encoder.terminate()
+    }
+    readback?.dispose()
+    if (captureCanvas) captureCanvas.width = captureCanvas.height = 0
+    frameData.length = 0
+    if (directoryName) await deleteGifFrameDirectory(directoryName)
   }
 }

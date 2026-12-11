@@ -1,0 +1,596 @@
+{
+  "date": "2026-12-11",
+  "mainBase": "7173175fc80f6bd395e90585d8a3279f66160b14",
+  "baseline": "84796ab570f17028c2c836de9900e5de3372a3dc",
+  "chromium": "143.0.7499.0",
+  "fps": 60,
+  "rgbaBudgetBytes": 134217728,
+  "originQuotaOverrideBytesForMatrix": 5368709120,
+  "rssSamplingMs": 20,
+  "measurementScope": "RGBA observations plus explicit source/IO reserves; requested capture texture bytes are logical allocations. Renderer/GPU-process RSS and sumRSS are sampled separately, shared pages may be counted repeatedly. Not physical VRAM or an exact process high-water mark.",
+  "baselineResults": [
+    {
+      "name": "320x180-120-static",
+      "size": [
+        320,
+        180
+      ],
+      "decodedFrames": 1,
+      "durationMs": 2000,
+      "gifBytes": 769,
+      "seconds": 0.585,
+      "sampledPeakRSS": {
+        "renderer": 179236864,
+        "gpu": 71573504,
+        "sumRSS": 443031552
+      },
+      "rgbaPeaksIncludingReserves": {
+        "capture": 27648000,
+        "worker": 27648000,
+        "palette": 1843200,
+        "canvas": 230400,
+        "serialized": 0,
+        "queued": 27648000,
+        "captureGpu": 0,
+        "sourceReserve": 27648000,
+        "total": 57369600
+      }
+    },
+    {
+      "name": "320x180-120-dynamic",
+      "size": [
+        320,
+        180
+      ],
+      "decodedFrames": 120,
+      "durationMs": 2000,
+      "gifBytes": 86806,
+      "seconds": 0.657,
+      "sampledPeakRSS": {
+        "renderer": 179331072,
+        "gpu": 70746112,
+        "sumRSS": 446144512
+      },
+      "rgbaPeaksIncludingReserves": {
+        "capture": 27648000,
+        "worker": 27648000,
+        "palette": 1843200,
+        "canvas": 230400,
+        "serialized": 0,
+        "queued": 27648000,
+        "captureGpu": 0,
+        "sourceReserve": 27648000,
+        "total": 57369600
+      }
+    },
+    {
+      "name": "320x180-480-static",
+      "size": [
+        320,
+        180
+      ],
+      "decodedFrames": 1,
+      "durationMs": 8000,
+      "gifBytes": 769,
+      "seconds": 1.341,
+      "sampledPeakRSS": {
+        "renderer": 263720960,
+        "gpu": 70000640,
+        "sumRSS": 530554880
+      },
+      "rgbaPeaksIncludingReserves": {
+        "capture": 110592000,
+        "worker": 110592000,
+        "palette": 1843200,
+        "canvas": 230400,
+        "serialized": 0,
+        "queued": 110592000,
+        "captureGpu": 0,
+        "sourceReserve": 110592000,
+        "total": 223257600
+      }
+    },
+    {
+      "name": "320x180-480-dynamic",
+      "size": [
+        320,
+        180
+      ],
+      "decodedFrames": 480,
+      "durationMs": 8000,
+      "gifBytes": 347086,
+      "seconds": 2.23,
+      "sampledPeakRSS": {
+        "renderer": 287141888,
+        "gpu": 71782400,
+        "sumRSS": 554082304
+      },
+      "rgbaPeaksIncludingReserves": {
+        "capture": 110592000,
+        "worker": 110592000,
+        "palette": 1843200,
+        "canvas": 230400,
+        "serialized": 0,
+        "queued": 110592000,
+        "captureGpu": 0,
+        "sourceReserve": 110592000,
+        "total": 223257600
+      }
+    },
+    {
+      "name": "1920x1080-120-static",
+      "size": [
+        1920,
+        1080
+      ],
+      "decodedFrames": 1,
+      "durationMs": 2000,
+      "gifBytes": 5057,
+      "seconds": 5.543,
+      "sampledPeakRSS": {
+        "renderer": 1268170752,
+        "gpu": 71524352,
+        "sumRSS": 1535086592
+      },
+      "rgbaPeaksIncludingReserves": {
+        "capture": 995328000,
+        "worker": 995328000,
+        "palette": 66355200,
+        "canvas": 8294400,
+        "serialized": 0,
+        "queued": 995328000,
+        "captureGpu": 0,
+        "sourceReserve": 995328000,
+        "total": 2065305600
+      }
+    },
+    {
+      "name": "1920x1080-120-dynamic",
+      "size": [
+        1920,
+        1080
+      ],
+      "decodedFrames": 120,
+      "durationMs": 2000,
+      "gifBytes": 601485,
+      "seconds": 8.513,
+      "sampledPeakRSS": {
+        "renderer": 1257201664,
+        "gpu": 72712192,
+        "sumRSS": 1524604928
+      },
+      "rgbaPeaksIncludingReserves": {
+        "capture": 995328000,
+        "worker": 995328000,
+        "palette": 66355200,
+        "canvas": 8294400,
+        "serialized": 0,
+        "queued": 995328000,
+        "captureGpu": 0,
+        "sourceReserve": 995328000,
+        "total": 2065305600
+      }
+    }
+  ],
+  "results": [
+    {
+      "name": "320x180-120-static",
+      "size": [
+        320,
+        180
+      ],
+      "decodedFrames": 1,
+      "durationMs": 2000,
+      "gifBytes": 769,
+      "seconds": 0.337,
+      "sampledPeakRSS": {
+        "renderer": 158711808,
+        "gpu": 69230592,
+        "sumRSS": 422469632
+      },
+      "rgbaPeaksIncludingReserves": {
+        "capture": 27648000,
+        "worker": 27648000,
+        "palette": 1843200,
+        "canvas": 230400,
+        "serialized": 0,
+        "queued": 27648000,
+        "captureGpu": 0,
+        "sourceReserve": 27648000,
+        "total": 57139200
+      }
+    },
+    {
+      "name": "320x180-120-dynamic",
+      "size": [
+        320,
+        180
+      ],
+      "decodedFrames": 120,
+      "durationMs": 2000,
+      "gifBytes": 86806,
+      "seconds": 0.407,
+      "sampledPeakRSS": {
+        "renderer": 161320960,
+        "gpu": 70172672,
+        "sumRSS": 427950080
+      },
+      "rgbaPeaksIncludingReserves": {
+        "capture": 27648000,
+        "worker": 27648000,
+        "palette": 1843200,
+        "canvas": 230400,
+        "serialized": 0,
+        "queued": 27648000,
+        "captureGpu": 0,
+        "sourceReserve": 27648000,
+        "total": 57139200
+      }
+    },
+    {
+      "name": "320x180-480-static",
+      "size": [
+        320,
+        180
+      ],
+      "decodedFrames": 1,
+      "durationMs": 8000,
+      "gifBytes": 769,
+      "seconds": 1.404,
+      "sampledPeakRSS": {
+        "renderer": 146382848,
+        "gpu": 80670720,
+        "sumRSS": 421904384
+      },
+      "rgbaPeaksIncludingReserves": {
+        "capture": 230400,
+        "worker": 460800,
+        "palette": 1843200,
+        "canvas": 230400,
+        "serialized": 230400,
+        "queued": 230400,
+        "captureGpu": 460800,
+        "sourceReserve": 0,
+        "total": 2534400
+      }
+    },
+    {
+      "name": "320x180-480-dynamic",
+      "size": [
+        320,
+        180
+      ],
+      "decodedFrames": 480,
+      "durationMs": 8000,
+      "gifBytes": 347086,
+      "seconds": 1.706,
+      "sampledPeakRSS": {
+        "renderer": 151982080,
+        "gpu": 79859712,
+        "sumRSS": 431628288
+      },
+      "rgbaPeaksIncludingReserves": {
+        "capture": 230400,
+        "worker": 460800,
+        "palette": 1843200,
+        "canvas": 230400,
+        "serialized": 230400,
+        "queued": 230400,
+        "captureGpu": 460800,
+        "sourceReserve": 0,
+        "total": 2534400
+      }
+    },
+    {
+      "name": "1920x1080-120-static",
+      "size": [
+        1920,
+        1080
+      ],
+      "decodedFrames": 1,
+      "durationMs": 2000,
+      "gifBytes": 5057,
+      "seconds": 6.663,
+      "sampledPeakRSS": {
+        "renderer": 232042496,
+        "gpu": 113152000,
+        "sumRSS": 507498496
+      },
+      "rgbaPeaksIncludingReserves": {
+        "capture": 8294400,
+        "worker": 16588800,
+        "palette": 66355200,
+        "canvas": 8294400,
+        "serialized": 8294400,
+        "queued": 8294400,
+        "captureGpu": 16588800,
+        "sourceReserve": 0,
+        "total": 91238400
+      }
+    },
+    {
+      "name": "1920x1080-120-dynamic",
+      "size": [
+        1920,
+        1080
+      ],
+      "decodedFrames": 120,
+      "durationMs": 2000,
+      "gifBytes": 601485,
+      "seconds": 10.987,
+      "sampledPeakRSS": {
+        "renderer": 252297216,
+        "gpu": 113283072,
+        "sumRSS": 527896576
+      },
+      "rgbaPeaksIncludingReserves": {
+        "capture": 8294400,
+        "worker": 16588800,
+        "palette": 66355200,
+        "canvas": 8294400,
+        "serialized": 8294400,
+        "queued": 8294400,
+        "captureGpu": 16588800,
+        "sourceReserve": 0,
+        "total": 91238400
+      }
+    },
+    {
+      "name": "1920x1080-480-static",
+      "size": [
+        1920,
+        1080
+      ],
+      "decodedFrames": 1,
+      "durationMs": 8000,
+      "gifBytes": 5057,
+      "seconds": 22.155,
+      "sampledPeakRSS": {
+        "renderer": 241246208,
+        "gpu": 113188864,
+        "sumRSS": 517541888
+      },
+      "rgbaPeaksIncludingReserves": {
+        "capture": 8294400,
+        "worker": 16588800,
+        "palette": 66355200,
+        "canvas": 8294400,
+        "serialized": 8294400,
+        "queued": 8294400,
+        "captureGpu": 16588800,
+        "sourceReserve": 0,
+        "total": 91238400
+      }
+    },
+    {
+      "name": "1920x1080-480-dynamic",
+      "size": [
+        1920,
+        1080
+      ],
+      "decodedFrames": 480,
+      "durationMs": 8000,
+      "gifBytes": 2405805,
+      "seconds": 43.05,
+      "sampledPeakRSS": {
+        "renderer": 271024128,
+        "gpu": 113143808,
+        "sumRSS": 545144832
+      },
+      "rgbaPeaksIncludingReserves": {
+        "capture": 8294400,
+        "worker": 16588800,
+        "palette": 66355200,
+        "canvas": 8294400,
+        "serialized": 8294400,
+        "queued": 8294400,
+        "captureGpu": 16588800,
+        "sourceReserve": 0,
+        "total": 91238400
+      }
+    }
+  ],
+  "byteComparisons": [
+    {
+      "name": "320x180-120-static",
+      "identical": true,
+      "sha256": "0d4b35bd9fafdb688979a3de1a910567651b4dfe4e70f3fb92f9ac562229bc22"
+    },
+    {
+      "name": "320x180-120-dynamic",
+      "identical": true,
+      "sha256": "3b183deb371cb19caea017d1608cabd9e31306c1183c798227388873cfdc23d4"
+    },
+    {
+      "name": "320x180-480-static",
+      "identical": true,
+      "sha256": "6254480183ec0fa63f648d572b0e3c4ab1e504e5b20390c313135ee50371bb26"
+    },
+    {
+      "name": "320x180-480-dynamic",
+      "identical": true,
+      "sha256": "ae043f7964b5fe2917d42f426290fd22a2b579a6a53d0cc2f45c5584b4b4ee8a"
+    },
+    {
+      "name": "1920x1080-120-static",
+      "identical": true,
+      "sha256": "cda81ddd73d3d536d84b7ecd603b537443d8c12e972cc469f8774aced5c55302"
+    },
+    {
+      "name": "1920x1080-120-dynamic",
+      "identical": true,
+      "sha256": "75f86a6495ea04993e9a6800897536718d3f91f8c95fa6d952423e1216791601"
+    }
+  ],
+  "negativeCases": [
+    {
+      "name": "abort-gate-write",
+      "cancelMs": 11,
+      "trusted": true,
+      "retry": 120,
+      "heldBeforeCancel": {
+        "stage": "before-cancel",
+        "capture": 0,
+        "worker": 8294400,
+        "palette": 0,
+        "canvas": 8294400,
+        "serialized": 0,
+        "queued": 0,
+        "captureGpu": 16588800,
+        "sourceReserve": 0,
+        "pendingWrites": 0,
+        "total": 33177600
+      }
+    },
+    {
+      "name": "abort-gate-worker-accepted",
+      "cancelMs": 0.2999999998137355,
+      "trusted": true,
+      "retry": 120,
+      "heldBeforeCancel": {
+        "stage": "before-cancel",
+        "capture": 0,
+        "worker": 27648000,
+        "palette": 0,
+        "canvas": 0,
+        "serialized": 0,
+        "queued": 0,
+        "captureGpu": 0,
+        "sourceReserve": 27648000,
+        "pendingWrites": 0,
+        "total": 55296000
+      }
+    },
+    {
+      "name": "abort-gate-read",
+      "cancelMs": 76.10000000009313,
+      "trusted": true,
+      "retry": 120,
+      "heldBeforeCancel": {
+        "stage": "before-cancel",
+        "capture": 0,
+        "worker": 8294400,
+        "palette": 66355200,
+        "canvas": 0,
+        "serialized": 8294400,
+        "queued": 0,
+        "captureGpu": 0,
+        "sourceReserve": 0,
+        "pendingWrites": 0,
+        "total": 82944000
+      }
+    },
+    {
+      "name": "abort-gate-encode-half",
+      "cancelMs": 101,
+      "trusted": true,
+      "retry": 120,
+      "heldBeforeCancel": {
+        "stage": "before-cancel",
+        "capture": 0,
+        "worker": 16588800,
+        "palette": 66355200,
+        "canvas": 0,
+        "serialized": 8294400,
+        "queued": 0,
+        "captureGpu": 0,
+        "sourceReserve": 0,
+        "pendingWrites": 0,
+        "total": 91238400
+      }
+    },
+    {
+      "name": "error-quota",
+      "retry": true
+    },
+    {
+      "name": "error-transaction",
+      "retry": true
+    },
+    {
+      "name": "error-read",
+      "retry": true
+    },
+    {
+      "name": "error-capture",
+      "retry": true
+    },
+    {
+      "name": "slow-consumers",
+      "decodedFrames": 120,
+      "durationMs": 2000,
+      "size": [
+        1920,
+        1080
+      ],
+      "colors": "red/green ordered, fixed blue/green markers",
+      "gifBytes": 601485,
+      "observed": {
+        "peaks": {
+          "capture": 8294400,
+          "worker": 16588800,
+          "palette": 66355200,
+          "canvas": 8294400,
+          "serialized": 8294400,
+          "queued": 8294400,
+          "captureGpu": 16588800,
+          "sourceReserve": 0,
+          "total": 91238400
+        },
+        "maximum": {
+          "stage": "gate-read",
+          "capture": 0,
+          "worker": 16588800,
+          "palette": 66355200,
+          "canvas": 0,
+          "serialized": 8294400,
+          "queued": 0,
+          "captureGpu": 0,
+          "sourceReserve": 0,
+          "pendingWrites": 0,
+          "total": 91238400
+        },
+        "maxPendingWrites": 1
+      }
+    }
+  ],
+  "swatches": {
+    "size": [
+      1920,
+      1080
+    ],
+    "frames": 120,
+    "durationMs": 2000,
+    "exactColors": 64,
+    "result": "passed"
+  },
+  "realModel": {
+    "gifBytes": 8423652,
+    "decodedFrames": 101,
+    "uniqueFrames": 100,
+    "durationMs": 2000,
+    "size": [
+      1920,
+      1080
+    ],
+    "modelUpdates": 120,
+    "errors": [],
+    "parameterApplications": 120,
+    "captures": 120,
+    "sampleRevision": "b1de66b0b1f1cb881d95fb6158622aeb6a2827bd"
+  },
+  "productionSha256": {
+    "frontend/src/utils/gifRender.ts": "e1eb22ac1ac6b62df0c675029095ae56c594ef6d8dc0a0819f3c22964c764bd0",
+    "frontend/src/utils/gifEncode.worker.ts": "110f5f1b25868896753f0cba66ecd853f42c8676c05b8638719d8c07752f06ca",
+    "frontend/src/utils/gifFrameStore.ts": "8f3d2e66046ed0e01be90cd7860a3e29ef1767339b656127263d4d6e0f09c496",
+    "frontend/src/utils/gifCapture.ts": "c8f0e3e8660fa3c6d0a4bf53fa49073027ce2090b2969dbf8fb6bbc4dabd4571",
+    "frontend/src/components/common/Live2dPreview.vue": "cb9365a1529c4733a56ad97c3cca46d4e67145f831dce5d8773db6a8e06d2edc",
+    "frontend/src/components/MotionEditorApp/MotionEditApp.vue": "6e62b319feaa5a3bf66d13a4c8c0bc300b62f8c47ba0ac222a39046a01fbf12a"
+  },
+  "checks": {
+    "cleanWailsBindings": "passed",
+    "frontendTypeAndBuild": "passed",
+    "timingDecodedCases": 22,
+    "browser46Scenarios": 6
+  }
+}

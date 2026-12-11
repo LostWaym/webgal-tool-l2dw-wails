@@ -552,8 +552,9 @@ defineExpose({
    * 抓取当前预览视口（app.view）画面到不透明底色的离屏 canvas。
    * 目标尺寸由 targetW/targetH 指定（等比缩放由调用方算好传入）；
    * 抓帧前先手动 render 一次，保证参数写入后画面即时生效。
+   * targetCanvas 由导出任务复用并负责释放。
    */
-  captureViewportFrame(bgColor: string, targetW: number, targetH: number): HTMLCanvasElement | null {
+  captureViewportFrame(bgColor: string, targetW: number, targetH: number, targetCanvas?: HTMLCanvasElement): HTMLCanvasElement | null {
     if (!app) return null
     try {
       app.renderer.render(app.stage)
@@ -562,9 +563,11 @@ defineExpose({
       return null
     }
     const view = app.view as HTMLCanvasElement
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.max(1, Math.round(targetW))
-    canvas.height = Math.max(1, Math.round(targetH))
+    const canvas = targetCanvas ?? document.createElement('canvas')
+    const width = Math.max(1, Math.round(targetW))
+    const height = Math.max(1, Math.round(targetH))
+    if (canvas.width !== width) canvas.width = width
+    if (canvas.height !== height) canvas.height = height
     const ctx = canvas.getContext('2d')
     if (!ctx) return null
     ctx.fillStyle = bgColor

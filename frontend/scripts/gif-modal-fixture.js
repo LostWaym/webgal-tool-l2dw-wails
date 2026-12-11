@@ -33,13 +33,36 @@ for (let i = 0; i < image.data.length; i += 4) {
 ctx.putImageData(image, 0, 0)
 
 let frame = 0
+let pattern = 'noise'
+let applied = []
 modal.setBridge({
   getViewportPixelSize: () => ({ width: canvas.width, height: canvas.height }),
-  applyParameters(params) { frame = params[0].val },
-  captureViewportFrame() {
-    ctx.fillStyle = `rgb(${frame},0,0)`
-    ctx.fillRect(0, 0, 10, 10)
-    return canvas
+  applyParameters(params) { frame = params[0].val; applied.push(frame) },
+  captureViewportFrame(_bg, _w, _h, targetCanvas) {
+    if (pattern === 'noise') {
+      ctx.fillStyle = `rgb(${frame},0,0)`
+      ctx.fillRect(0, 0, 10, 10)
+    } else {
+      if (pattern === 'swatches') {
+        for (let tile = 0; tile < 64; tile++) {
+          const color = (tile + frame) % 64
+          ctx.fillStyle = `rgb(${color % 4 * 85},${Math.floor(color / 4) % 4 * 85},${Math.floor(color / 16) * 85})`
+          ctx.fillRect(Math.floor(tile % 8 * canvas.width / 8), Math.floor(Math.floor(tile / 8) * canvas.height / 8), Math.ceil(canvas.width / 8), Math.ceil(canvas.height / 8))
+        }
+      } else {
+        ctx.fillStyle = pattern === 'dynamic' && frame % 2 ? '#00ff00' : '#ff0000'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+      }
+      ctx.fillStyle = '#0000ff'; ctx.fillRect(canvas.width - 2, 0, 2, canvas.height)
+      // 每张采样图都有三种颜色，避免时间采样刚好遗漏交替色。
+      ctx.fillStyle = '#00ff00'; ctx.fillRect(0, canvas.height - 2, 2, 2)
+      ctx.fillStyle = '#ff0000'; ctx.fillRect(2, canvas.height - 2, 2, 2)
+    }
+    const captured = targetCanvas ?? document.createElement('canvas')
+    if (captured.width !== canvas.width) captured.width = canvas.width
+    if (captured.height !== canvas.height) captured.height = canvas.height
+    captured.getContext('2d').drawImage(canvas, 0, 0)
+    return captured
   },
 })
 
@@ -48,7 +71,7 @@ let lastGif = ''
 let failWrite = false
 const postMessage = Worker.prototype.postMessage
 Worker.prototype.postMessage = function (message, transfer) {
-  const buffers = message.frameData.map(pixels => pixels.buffer)
+  const buffers = (message.pixels ? [message.pixels] : (message.source?.kind === 'memory' ? message.source.frames : (message.frameData ?? []))).map(pixels => pixels.buffer)
   const before = buffers.reduce((total, buffer) => total + buffer.byteLength, 0)
   postMessage.call(this, message, transfer)
   io.transfers.push([buffers.length, before, buffers.every(buffer => buffer.byteLength === 0)])
@@ -90,7 +113,14 @@ document.addEventListener('click', event => {
 }, true)
 
 window.fixture = {
-  open(frames, phase = '') {
+  open(frames, phase = '', options = {}) {
+    applied = []
+    pattern = options.pattern ?? 'noise'
+    canvas.width = options.width ?? 320
+    canvas.height = options.height ?? 180
+    if (pattern === 'noise') ctx.putImageData(image, 0, 0)
+    state.sizeMode = 'fixedWidth'
+    state.fixedWidth = canvas.width
     target = phase
     click = null
     cancelMs = null
@@ -98,10 +128,12 @@ window.fixture = {
       { paramId: 'frame', keys: Array.from({ length: frames }, (_, frame) => ({ frame, v: frame })) },
     ] }
     store.playhead = 1
-    state.outFps = 60
+    state.outFps = options.fps ?? 60
+    state.interframeDiff = options.diff ?? true
     modal.open(frames - 1)
   },
   gif: () => lastGif,
+  applied: () => applied,
   failWrite: () => { failWrite = true },
   unmount: () => app.unmount(),
   mount,

@@ -4,12 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "postinstall": "node scripts/patch-wails-models.mjs",
-    "predev": "node scripts/patch-wails-models.mjs",
-    "prebuild": "node scripts/patch-wails-models.mjs",
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check:bindings": "node scripts/check-wails-bindings.mjs"
   },
   "dependencies": {
     "gifenc": "^1.0.3",

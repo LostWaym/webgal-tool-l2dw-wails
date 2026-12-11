@@ -70,7 +70,7 @@ func main() {
 	localMW := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if len(r.URL.Path) >= len("/abs_files/") && r.URL.Path[:len("/abs_files/")] == "/abs_files/" {
-				app.ServeFile(w, r)
+				app.serveFile(w, r)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -106,7 +106,7 @@ func main() {
 		BackgroundColour: bg,
 		AssetServer: &assetserver.Options{
 			Assets:     assets,
-			Handler:    http.HandlerFunc(app.ServeFile),
+			Handler:    http.HandlerFunc(app.serveFile),
 			Middleware: assetserver.ChainMiddleware(localMW),
 		},
 		OnStartup:     app.startup,

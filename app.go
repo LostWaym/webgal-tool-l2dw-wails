@@ -713,7 +713,8 @@ func matchExt(lower, name string, exts []string) (bool, string) {
 	return false, ""
 }
 
-// ServeFile serves an arbitrary file whose absolute path is embedded in the
+// serveFile is Go-only; exported App methods become frontend bindings.
+// It serves an arbitrary file whose absolute path is embedded in the
 // request URL. Used by the asset handler for the /abs_files/<abs-path> route.
 //
 // The frontend is expected to URL-encode the absolute path before placing it
@@ -722,7 +723,7 @@ func matchExt(lower, name string, exts []string) (bool, string) {
 //
 // No whitelist / sandbox check is performed: the frontend is trusted to ask
 // for whatever file it needs.
-func (a *App) ServeFile(w http.ResponseWriter, r *http.Request) {
+func (a *App) serveFile(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return

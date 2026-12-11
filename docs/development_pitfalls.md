@@ -12,7 +12,7 @@
 
 ## Wails 与构建
 
-- **Wails 生成的 TypeScript 模型可能触发 `TS1011` 或 Vite `Unexpected "]"`**：前端 `postinstall`、`predev`、`prebuild` 会调用 `frontend/scripts/patch-wails-models.mjs` 修补生成物；开发期间绑定可能再次生成，业务代码避免运行时导入 `wailsjs/go/models`。生成绑定后使用项目脚本，不要手改 `frontend/wailsjs/`。
+- **Go-only 方法不要导出到 Wails 绑定**：`Bind` 中的 App 会暴露所有导出方法。资产 handler 使用非导出的 `serveFile`；否则 `net/http.Request` 会连带生成 multipart/TLS 等模型，Wails 2.10.1 的 `FileHeader[]` 转换表达式会触发 `TS1011`。不要修补生成物或忽略类型，使用 `npm run check:bindings` 干净生成并检查原始绑定；步骤见 [构建回归](BUILD_CHECKS.md)。
 
 ## Live2D 与资源
 

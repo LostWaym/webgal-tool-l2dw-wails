@@ -33,6 +33,14 @@ import { getStageRadialActions, radialMenuIndex, radialMenuPosition, type StageR
 import { useFilterPresetModal } from '../../composables/useFilterPresetModal'
 import { useTransformSnapshotModal } from '../../composables/useTransformSnapshotModal'
 import { usePreviewModelReload } from '../../composables/usePreviewModelReload'
+import {
+  buildRotationVisualArc,
+  createContinuousRotationState,
+  formatSignedDegrees,
+  resolveRotationAngle,
+  stepContinuousRotation,
+  type ContinuousRotationState,
+} from '../../utils/previewRotation'
 
 const store = useModelStore()
 const props = defineProps<{ interactionDisabled?: boolean; guideManagerVisible?: boolean }>()
@@ -328,7 +336,7 @@ let startY = 0
 let startScaleX = 1
 let startScaleY = 1
 let startRotation = 0
-let rotationDelta = 0
+let rotationState: ContinuousRotationState | null = null
 
 // 变换开始时鼠标的屏幕坐标
 let tStartMouseX = 0
@@ -336,9 +344,6 @@ let tStartMouseY = 0
 
 // s 模式：鼠标到模型初始位置的距离
 let startDist = 0
-// r 模式：鼠标指向模型的初始方向（已标准化）
-let startDirX = 0
-let startDirY = 0
 let startScreenMP = new PIXI.Point(0, 0)
 // 鼠标起点/起点距离/方向是否已记录（首次 onPointerMove 时记录）
 let baseInitialized = false
@@ -406,34 +411,26 @@ function updateTransformVisual() {
       visual.start = new PIXI.Point(origin.x + ux * startDist, origin.y + uy * startDist)
       visual.end = new PIXI.Point(origin.x + ux * startDist * factor, origin.y + uy * startDist * factor)
       visual.axis = axisLock.value === 'none' ? undefined : axisLock.value.toUpperCase()
-    } else if (mode === 'r' && Math.hypot(startDirX, startDirY) > 0.5) {
+    } else if (mode === 'r' && rotationState) {
       const radius = Math.max(36, Math.min(72, distance))
-      const startAngle = Math.atan2(startDirY, startDirX)
       const initialRotation = isCurrentFigureGroup() ? groupStartRotation : startRotation
       const delta = target.rotation - initialRotation
       const matrix = visualParent.worldTransform
       const sx = rect.width / app.screen.width
       const sy = rect.height / app.screen.height
-      const a = matrix.a * sx, b = matrix.b * sy, c = matrix.c * sx, d = matrix.d * sy
-      const determinant = a * d - b * c
-      let endAngle = startAngle + delta
-      if (Math.abs(determinant) > 1e-10) {
-        const x = (d * startDirX - c * startDirY) / determinant
-        const y = (-b * startDirX + a * startDirY) / determinant
-        const rotatedX = x * Math.cos(delta) - y * Math.sin(delta)
-        const rotatedY = x * Math.sin(delta) + y * Math.cos(delta)
-        endAngle = Math.atan2(b * rotatedX + d * rotatedY, a * rotatedX + c * rotatedY)
-      }
-      const screenDelta = Math.atan2(Math.sin(endAngle - startAngle), Math.cos(endAngle - startAngle))
-      visual.start = new PIXI.Point(origin.x + Math.cos(startAngle) * radius, origin.y + Math.sin(startAngle) * radius)
-      visual.end = new PIXI.Point(origin.x + Math.cos(endAngle) * radius, origin.y + Math.sin(endAngle) * radius)
-      if (Math.abs(screenDelta) > 0.04) {
-        visual.arc = `M ${visual.start.x} ${visual.start.y} A ${radius} ${radius} 0 0 ${screenDelta > 0 ? 1 : 0} ${visual.end.x} ${visual.end.y}`
-        const direction = Math.sign(screenDelta)
-        const tx = -Math.sin(endAngle) * direction, ty = Math.cos(endAngle) * direction
-        const bx = visual.end.x - tx * 8, by = visual.end.y - ty * 8
-        visual.arrow = `${visual.end.x},${visual.end.y} ${bx - ty * 4},${by + tx * 4} ${bx + ty * 4},${by - tx * 4}`
-      }
+      const arcResult = buildRotationVisualArc({
+        originX: origin.x,
+        originY: origin.y,
+        radius,
+        startDirX: rotationState.startDirX,
+        startDirY: rotationState.startDirY,
+        delta,
+        matrix: { a: matrix.a * sx, b: matrix.b * sy, c: matrix.c * sx, d: matrix.d * sy },
+      })
+      visual.start = new PIXI.Point(arcResult.start.x, arcResult.start.y)
+      visual.end = new PIXI.Point(arcResult.end.x, arcResult.end.y)
+      visual.arc = arcResult.arc
+      visual.arrow = arcResult.arrow
     }
   }
   transformVisual.value = visual
@@ -551,6 +548,7 @@ const transformHint = reactive({
   scaleX: '1.000',
   scaleY: '1.000',
   rotationDeg: '0.0',
+  rotationDeltaDeg: '0.0',
 })
 
 function refreshTransformHint() {
@@ -576,6 +574,12 @@ function refreshTransformHint() {
       transformHint.x = group.x.toFixed(1)
       transformHint.y = group.y.toFixed(1)
     }
+    const target = getTransformTarget()
+    if (target) {
+      transformHint.scaleX = target.scale.x.toFixed(3)
+      transformHint.scaleY = target.scale.y.toFixed(3)
+      transformHint.rotationDeltaDeg = formatSignedDegrees(target.rotation - groupStartRotation)
+    }
     transformHint.modeName =
       transformMode.value === 'g' ? '拖拽'
       : transformMode.value === 's' ? '缩放'
@@ -591,6 +595,7 @@ function refreshTransformHint() {
   transformHint.scaleX = target.scale.x.toFixed(3)
   transformHint.scaleY = target.scale.y.toFixed(3)
   transformHint.rotationDeg = ((target.rotation * 180) / Math.PI).toFixed(1)
+  transformHint.rotationDeltaDeg = formatSignedDegrees(target.rotation - startRotation)
   transformHint.modeName =
     transformMode.value === 'g' ? '拖拽'
     : transformMode.value === 's' ? '缩放'
@@ -645,7 +650,7 @@ function startTransform(mode: TransformMode) {
   transformMode.value = mode
   axisLock.value = 'none'
   baseInitialized = false
-  rotationDelta = 0
+  rotationState = null
 
   const id = store.selectedId
 
@@ -861,6 +866,7 @@ function endTransform() {
   updateMoveCrosshair()
   axisLock.value = 'none'
   baseInitialized = false
+  rotationState = null
   groupDummyEntries = []
   emitter.emit(StageEvents.TransformStart, false)
   emitter.emit(StageEvents.TransformChange, store.selectedId)
@@ -1880,14 +1886,29 @@ function attachDomHandlers() {
     const group = isCurrentFigureGroup()
     const target = getTransformTarget()
     if (!target) return
-    const angle = (group ? groupStartRotation : startRotation) + rotationDelta
-    const degrees = angle * 180 / Math.PI
-    target.rotation = alt
-      ? Math.round(degrees / rotationSnap.value) * rotationSnap.value * Math.PI / 180
-      : angle
+    const initialRotation = group ? groupStartRotation : startRotation
+    target.rotation = resolveRotationAngle(
+      initialRotation,
+      rotationState?.delta ?? 0,
+      alt ? rotationSnap.value : undefined,
+    )
     if (group) syncDummyToTarget(target)
     emitter.emit(StageEvents.TransformChange, id)
     refreshTransformHint()
+  }
+
+  function updateRotationFromPointer(center: PIXI.Point, e: PointerEvent) {
+    const p = toScreen(e.clientX, e.clientY)
+    const dx = p.x - center.x
+    const dy = p.y - center.y
+    if (!rotationState) {
+      rotationState = createContinuousRotationState(dx, dy)
+      if (!rotationState) return
+      baseInitialized = true
+    } else {
+      stepContinuousRotation(rotationState, dx, dy)
+    }
+    applyRotation(e.altKey)
   }
 
   const isRadialTrigger = (e: PointerEvent) =>
@@ -2014,7 +2035,15 @@ function attachDomHandlers() {
 
       const target = getTransformTarget()
       if (target) {
-        // 首次移动时记录起点 / 起点距离 / 起点方向
+        if (transformMode.value === 'r') {
+          if (!baseInitialized) {
+            startScreenMP = pixiToClientCoords(target, { x: 0, y: 0 }, app!)
+          }
+          updateRotationFromPointer(startScreenMP, e)
+          return
+        }
+
+        // 首次移动时记录起点 / 起点距离
         if (!baseInitialized) {
           // target 在屏幕坐标系下的锚点（canvas 中心 + target 偏移 × rootContainer scale）
           startScreenMP = pixiToClientCoords(target, { x: 0, y: 0 }, app!)
@@ -2024,13 +2053,6 @@ function attachDomHandlers() {
             const dx = p.x - startScreenMP.x
             const dy = p.y - startScreenMP.y
             startDist = Math.sqrt(dx * dx + dy * dy)
-          } else if (transformMode.value === 'r') {
-            const p = toScreen(e.clientX, e.clientY)
-            const dx = p.x - startScreenMP.x
-            const dy = p.y - startScreenMP.y
-            const len = Math.sqrt(dx * dx + dy * dy) || 1
-            startDirX = dx / len
-            startDirY = dy / len
           }
           baseInitialized = true
         }
@@ -2052,19 +2074,6 @@ function attachDomHandlers() {
             target.scale.x = startScaleX * factor
             target.scale.y = startScaleY * factor
           }
-        } else if (transformMode.value === 'r') {
-          // r：当前鼠标→模型向量与起点向量之间的角度差
-          const p = toScreen(e.clientX, e.clientY)
-          const dx = p.x - startScreenMP.x
-          const dy = p.y - startScreenMP.y
-          const len = Math.sqrt(dx * dx + dy * dy) || 1
-          const curDirX = dx / len
-          const curDirY = dy / len
-          const cosA = startDirX * curDirX + startDirY * curDirY
-          const sinA = startDirX * curDirY - startDirY * curDirX
-          rotationDelta = Math.atan2(sinA, cosA)
-          applyRotation(e.altKey)
-          return
         }
         emitter.emit(StageEvents.TransformChange, store.selectedId)
         refreshTransformHint()
@@ -2107,20 +2116,18 @@ function attachDomHandlers() {
     const groupContainer = groupContainers.get(id)
     if (!groupContainer) return
 
-    // 首次移动时记录 s/r 模式用的"起点距离 / 方向"
+    if (transformMode.value === 'r') {
+      updateRotationFromPointer(groupStartScreenMP, e)
+      return
+    }
+
+    // 首次移动时记录 s 模式用的起点距离
     if (!baseInitialized) {
       if (transformMode.value === 's') {
         const p = toScreen(e.clientX, e.clientY)
         const dx = p.x - groupStartScreenMP.x
         const dy = p.y - groupStartScreenMP.y
         startDist = Math.sqrt(dx * dx + dy * dy) || 1
-      } else if (transformMode.value === 'r') {
-        const p = toScreen(e.clientX, e.clientY)
-        const dx = p.x - groupStartScreenMP.x
-        const dy = p.y - groupStartScreenMP.y
-        const len = Math.sqrt(dx * dx + dy * dy) || 1
-        startDirX = dx / len
-        startDirY = dy / len
       }
       baseInitialized = true
     }
@@ -2143,18 +2150,7 @@ function attachDomHandlers() {
       return
     }
 
-    if (transformMode.value === 'r') {
-      const p = toScreen(e.clientX, e.clientY)
-      const dx = p.x - groupStartScreenMP.x
-      const dy = p.y - groupStartScreenMP.y
-      const len = Math.sqrt(dx * dx + dy * dy) || 1
-      const curDirX = dx / len
-      const curDirY = dy / len
-      const cosA = startDirX * curDirX + startDirY * curDirY
-      const sinA = startDirX * curDirY - startDirY * curDirX
-      rotationDelta = Math.atan2(sinA, cosA)
-      applyRotation(e.altKey)
-    }
+
   }
 
   const onPointerUp = (e: PointerEvent) => {
@@ -2713,7 +2709,13 @@ function dispose() {
         <template v-if="transformMode !== 'r'"><dt>锁定轴</dt><dd>{{ transformHint.axis }}</dd></template>
         <dt>X</dt><dd>{{ transformHint.x }}</dd>
         <dt>Y</dt><dd>{{ transformHint.y }}</dd>
-        <template v-if="transformMode !== 'g'">
+        <template v-if="transformMode === 'r'">
+          <dt>本次旋转</dt><dd>{{ transformHint.rotationDeltaDeg }}°</dd>
+          <template v-if="!isCurrentFigureGroup()">
+            <dt>当前旋转</dt><dd>{{ transformHint.rotationDeg }}°</dd>
+          </template>
+        </template>
+        <template v-else-if="transformMode !== 'g'">
           <dt>缩放 X</dt><dd>{{ transformHint.scaleX }}</dd>
           <dt>缩放 Y</dt><dd>{{ transformHint.scaleY }}</dd>
           <dt>旋转</dt><dd>{{ transformHint.rotationDeg }}°</dd>

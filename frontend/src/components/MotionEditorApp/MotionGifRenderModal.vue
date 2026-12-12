@@ -8,12 +8,14 @@ import ThemeSelect from '../common/ThemeSelect.vue'
 import NumberInput from '../common/NumberInput.vue'
 import { choosePath } from '../../utils/fileDialog'
 import { useMotionGifRenderModal, type GifSizeMode } from '../../composables/useMotionGifRenderModal'
-import { useMotionEditorStore } from '../../stores/motionEditor'
+import { useMotionEditorStore, sampleLanim } from '../../stores/motionEditor'
 import { useMessage } from '../../composables/useMessage'
 import {
   computeSampleFrames,
+  effectiveOutFps,
   renderLanimToGif,
 } from '../../utils/gifRender'
+import type { ParamCalc } from '../../stores/wmdlTypes'
 import { SaveGifFileDialog, WriteBase64File } from '../../../wailsjs/go/main/App'
 
 const { state, close, setProgress, resetProgress, getBridge } = useMotionGifRenderModal()
@@ -25,7 +27,7 @@ watch(
   (v) => {
     if (v) {
       state.startFrame = 0
-      state.endFrame = Math.max(0, store.lanim.durationFrames - 1)
+      state.endFrame = Math.max(0, store.lanim.durationFrames)
       state.rendering = false
       resetProgress()
     }
@@ -34,6 +36,8 @@ watch(
 
 const animFps = computed(() => store.lanim.fps || 60)
 const durationFrames = computed(() => store.lanim.durationFrames)
+const effectiveFps = computed(() => effectiveOutFps(animFps.value, state.outFps))
+const sampleStep = computed(() => Math.max(1, animFps.value / effectiveFps.value))
 
 const sampleFrames = computed(() =>
   computeSampleFrames(state.startFrame, state.endFrame, animFps.value, state.outFps),
@@ -77,6 +81,7 @@ async function onRender() {
     msg.warning('采样帧数为 0，请检查帧范围与输出 fps')
     return
   }
+  if (store.playing) store.onPlayheadGrab?.()
   const controller = new AbortController()
   const { signal } = controller
   activeRender = controller
@@ -140,6 +145,12 @@ async function onRender() {
       state.rendering = false
       resetProgress()
       store.playhead = startedPlayhead
+      const sampled = sampleLanim(store.lanim, startedPlayhead, store.composerDefOf)
+      if (sampled.size) {
+        const params: Array<{ id: string; val: number; calc: ParamCalc }> = []
+        sampled.forEach((val, id) => params.push({ id, val, calc: 'set' }))
+        getBridge()?.applyParameters(params)
+      }
       if (signal.aborted) msg.info('渲染已中止')
       if (saved) close()
     }
@@ -179,7 +190,7 @@ function onAbort() {
                 :max="60"
                 :disabled="state.rendering"
               />
-              <span class="mgr-field__hint">动画 {{ animFps }}fps → 步长 {{ (animFps / Math.max(1, state.outFps)).toFixed(2) }} 帧</span>
+              <span class="mgr-field__hint">动画 {{ animFps }}fps → 步长 {{ sampleStep.toFixed(2) }} 帧（实际 {{ Number(effectiveFps.toFixed(2)) }}fps）</span>
             </div>
 
             <div class="mgr-field">
@@ -189,7 +200,7 @@ function onAbort() {
                 plain integer :precision="0"
                 class="mgr-field__input mgr-field__input--narrow"
                 :min="0"
-                :max="durationFrames - 1"
+                :max="durationFrames"
                 :disabled="state.rendering"
               />
               <span class="mgr-field__dash">~</span>
@@ -198,7 +209,7 @@ function onAbort() {
                 plain integer :precision="0"
                 class="mgr-field__input mgr-field__input--narrow"
                 :min="0"
-                :max="durationFrames - 1"
+                :max="durationFrames"
                 :disabled="state.rendering"
               />
               <span class="mgr-field__hint">动画共 {{ durationFrames }} 帧 / {{ durationSec }}s</span>
@@ -263,7 +274,7 @@ function onAbort() {
             </label>
 
             <div class="mgr-preview">
-              将采样 <b>{{ sampleCount }}</b> 帧（{{ state.outFps }}fps，每帧 {{ Math.round(1000 / Math.max(1, state.outFps)) }}ms）
+              将采样 <b>{{ sampleCount }}</b> 帧（实际 {{ Number(effectiveFps.toFixed(2)) }}fps，每帧 {{ Math.round(1000 / effectiveFps) }}ms）
             </div>
 
             <div v-if="state.rendering" class="mgr-progress">

@@ -216,7 +216,7 @@ function tick(now: number) {
 }
 
 function play() {
-  if (store.playing || !store.lanim.tracks.length) return
+  if (store.playing || (!store.lanim.tracks.length && !store.lanim.composers?.length)) return
   store.playing = true
   playStart = performance.now() - (store.playhead / (store.lanim.fps || 60)) * 1000
   rafId = requestAnimationFrame(tick)
@@ -267,9 +267,11 @@ onMounted(() => document.addEventListener('click', closeMenusOnOutsideClick))
 onBeforeUnmount(() => {
   document.removeEventListener('click', closeMenusOnOutsideClick)
   cancelAnimationFrame(rafId)
+  store.playing = false
   store.applier = null
   store.onLiveValueChange = null
   store.onPlayheadGrab = null
+  gifModal.setBridge(null)
 })
 
 // ── 保存 / 加载 ─────────────────────────────────────────────────────────────
@@ -451,7 +453,7 @@ async function onLoad() {
       <button
         type="button"
         class="he-btn"
-        :disabled="!store.playing && !store.lanim.tracks.length"
+        :disabled="!store.playing && !store.lanim.tracks.length && !store.lanim.composers?.length"
         @click="store.playing ? pause() : play()"
       >
         {{ store.playing ? '⏸ 暂停' : '▶ 播放' }}
@@ -470,7 +472,7 @@ async function onLoad() {
         type="button"
         class="he-btn"
         title="将当前动画渲染为 GIF 并导出"
-        @click="gifModal.open(store.lanim.durationFrames - 1)"
+        @click="gifModal.open(store.lanim.durationFrames)"
       >
         渲染
       </button>

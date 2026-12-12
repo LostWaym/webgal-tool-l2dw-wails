@@ -49,30 +49,30 @@ async function buildPalette(count: number, frameBytes: number, read: (index: num
 }
 
 /**
- * 帧间差分：与上一帧索引图比较，未变化像素写透明索引（TRANSPARENT_IDX），
+ * 帧间差分：与上一帧索引图比较，未变化像素写透明索引，
  * 配合 dispose=1 让解码器保留上一帧内容，视觉等效全帧且 LZW 压缩率极高。
  */
-const TRANSPARENT_IDX = 255
-
-function diffIndexFrame(
+export function diffIndexFrame(
   cur: Uint8Array,
   prev: Uint8Array | null,
+  transparentIndex: number,
 ): Uint8Array {
   const out = new Uint8Array(cur.length)
   for (let i = 0; i < cur.length; i++) {
-    out[i] = prev && prev[i] === cur[i] ? TRANSPARENT_IDX : cur[i]
+    out[i] = prev && prev[i] === cur[i] ? transparentIndex : cur[i]
   }
   return out
 }
 
 async function encode(data: GifEncodeRequest, read: (index: number, slot?: number) => Promise<Uint8ClampedArray>, count: number) {
   const { width, height, outFps, colors, interframeDiff, repeat } = data
-  const fps = Math.max(1, outFps)
+  const fps = Math.max(0.1, outFps)
   const timeCs = (sample: number) => Math.round(sample * 100 / fps)
   post({ type: 'progress', end: 0 })
   const maxColors = Math.max(2, Math.min(256, Math.round(colors)))
   const paletteData = await buildPalette(count, width * height * 4, read, maxColors)
   const palette = paletteData.palette
+  const transparentIndex = palette.length
   const gif = GIFEncoder()
   let written = 0
   let prevIndex: Uint8Array | null = null
@@ -92,14 +92,14 @@ async function encode(data: GifEncodeRequest, read: (index: number, slot?: numbe
     }
     const fullIndex = applyPalette(current, palette, 'rgb565')
     const useDiff = interframeDiff && prevIndex !== null
-    const index = useDiff ? diffIndexFrame(fullIndex, prevIndex) : fullIndex
+    const index = useDiff ? diffIndexFrame(fullIndex, prevIndex, transparentIndex) : fullIndex
     prevIndex = fullIndex
     gif.writeFrame(index, width, height, {
       palette: written === 0 ? [...palette, [0, 0, 0]] : undefined,
       delay: (timeCs(end) - startCs) * 10,
       repeat,
       transparent: useDiff,
-      transparentIndex: TRANSPARENT_IDX,
+      transparentIndex,
       dispose: useDiff ? 1 : -1,
     })
     written++

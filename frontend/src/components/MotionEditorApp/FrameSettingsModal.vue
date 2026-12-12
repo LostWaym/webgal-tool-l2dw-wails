@@ -30,8 +30,8 @@ watch(
 )
 
 function parseInputs(): boolean {
-  if (!Number.isInteger(fpsNum.value) || fpsNum.value < 1) {
-    msg.warning('帧率必须是不小于 1 的整数')
+  if (!Number.isFinite(fpsNum.value) || fpsNum.value <= 0) {
+    msg.warning('帧率必须是大于 0 的有限数值')
     return false
   }
   if (!Number.isInteger(durationNum.value) || durationNum.value < 1) {
@@ -41,15 +41,24 @@ function parseInputs(): boolean {
   return true
 }
 
-const previewTime = computed(() => (durationNum.value / fpsNum.value).toFixed(2))
+const previewTime = computed(() =>
+  Number.isFinite(fpsNum.value) && fpsNum.value > 0
+    ? (durationNum.value / fpsNum.value).toFixed(2)
+    : '0.00',
+)
 
 function onApply() {
   if (!parseInputs()) return
-  // 预检截断数量：临时统计超出新时长的关键帧
-  const lost = store.lanim.tracks.reduce(
-    (acc, tr) => acc + tr.keys.filter((k) => k.frame > durationNum.value).length,
-    0,
-  )
+  // 预检截断数量：同时统计普通轨道与组合器轨道超出新时长的关键帧
+  const lost =
+    store.lanim.tracks.reduce(
+      (acc, tr) => acc + tr.keys.filter((k) => k.frame > durationNum.value).length,
+      0,
+    ) +
+    (store.lanim.composers ?? []).reduce(
+      (acc, tr) => acc + tr.keys.filter((k) => k.frame > durationNum.value).length,
+      0,
+    )
   const doApply = () => {
     const removed = store.applyFrameSettings(fpsNum.value, durationNum.value)
     close()
@@ -82,7 +91,7 @@ function onApply() {
           <section class="frame-modal__body">
             <label class="frame-field">
               <span class="frame-field__label">帧率 (fps)</span>
-              <NumberInput v-model="fpsNum" plain integer reject-overflow :precision="0" :min="1" class="frame-field__input" />
+              <NumberInput v-model="fpsNum" plain reject-overflow :precision="null" :min="0.01" class="frame-field__input" />
             </label>
             <label class="frame-field">
               <span class="frame-field__label">时长 (帧)</span>

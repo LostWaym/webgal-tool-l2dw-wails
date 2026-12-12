@@ -51,14 +51,16 @@ function expandComposerFrames(
   return values
 }
 
-/** 把组合器轨道展开成成员参数的虚拟轨道，追加进输出轨道列表。 */
+/** 把组合器轨道展开成成员参数的虚拟轨道，按 paramId 去重（后写入覆盖前者，与 sampleLanim 一致）。 */
 export function collectExportTracks(
   lanim: LanimFile,
   defOf: (id: string) => ComposerDef | null,
+  defaultValueOf?: (paramId: string) => number | undefined,
 ): Array<{ paramId: string; keys: Parameters<typeof sampleTrack>[0] }> {
-  const out: Array<{ paramId: string; keys: Parameters<typeof sampleTrack>[0] }> = []
+  const byParam = new Map<string, { paramId: string; keys: Parameters<typeof sampleTrack>[0] }>()
   for (const track of lanim.tracks) {
-    out.push({ paramId: track.paramId, keys: track.keys })
+    if (!track.keys.length) continue
+    byParam.set(track.paramId, { paramId: track.paramId, keys: track.keys })
   }
   for (const c of lanim.composers ?? []) {
     const def = defOf(c.id)
@@ -66,13 +68,15 @@ export function collectExportTracks(
     def.resolvedMembers.forEach((pid, memberIndex) => {
       if (pid == null) return
       const values = expandComposerFrames(lanim, c, def, memberIndex)
-      // 全 inactive 序列无意义，跳过（导出该参数恒为 inactive 无信息量）
-      if (values.every((v) => v === def.range.inactive)) return
+      // 仅在确认模型默认值为 inactive 时省略全 inactive 成员，避免默认激活成员无法归零。
+      if (defaultValueOf && values.every((v) => v === def.range.inactive) && defaultValueOf(pid) === def.range.inactive) {
+        return
+      }
       const keys = values.map((v, frame) => ({ frame, v }))
-      out.push({ paramId: pid, keys })
+      byParam.set(pid, { paramId: pid, keys })
     })
   }
-  return out
+  return [...byParam.values()]
 }
 
 /** 导出 Cubism 2 .mtn 文本（逐帧采样格式）。 */

@@ -155,7 +155,8 @@ function parseCurve(values: unknown[], id: string, restricted: boolean): SourceT
   }
   const last = from
   return (time) => {
-    if (time >= last.t || !segments.length) return last.v
+    if (!segments.length || time >= last.t) return last.v
+    if (time <= segments[0].from.t) return segments[0].from.v
     // SDK 使用右端点严格大于 time 的段；阶跃在分段边界也遵循这条规则。
     let lo = 0
     let hi = segments.length - 1

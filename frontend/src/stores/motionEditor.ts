@@ -60,10 +60,10 @@ export function createDefaultLanim(): LanimFile {
   return { version: 1, name: 'untitled', fps: DEFAULT_FPS, durationFrames: DEFAULT_DURATION_FRAMES, tracks: [] }
 }
 
-/** 规范化组合器轨道：keys 取整、升序、剔除同帧重复（保留后者）。 */
-function normalizeComposerKeys(keys: MotionKeyframe[]): MotionKeyframe[] {
+/** 规范化组合器轨道：keys 取整并裁剪到 [0, maxFrame]、升序、剔除同帧重复（保留后者）。 */
+function normalizeComposerKeys(keys: MotionKeyframe[], maxFrame: number): MotionKeyframe[] {
   const sorted = [...keys]
-    .map((k) => ({ frame: Math.round(k.frame), v: Math.round(k.v) }))
+    .map((k) => ({ frame: Math.max(0, Math.min(maxFrame, Math.round(k.frame))), v: Math.round(k.v) }))
     .sort((a, b) => a.frame - b.frame)
   const out: MotionKeyframe[] = []
   for (const k of sorted) {
@@ -76,12 +76,13 @@ function normalizeComposerKeys(keys: MotionKeyframe[]): MotionKeyframe[] {
   return out
 }
 
-/** 规范化 lanim：帧号取整、关键帧按 frame 升序且剔除同帧重复（保留后者）。 */
+/** 规范化 lanim：帧号取整并裁剪到 [0, durationFrames]、按 frame 升序且剔除同帧重复（保留后者）。 */
 export function normalizeLanim(lanim: LanimFile): LanimFile {
+  const durationFrames = Math.max(1, Math.round(lanim.durationFrames))
   const tracks: MotionTrack[] = []
   for (const track of lanim.tracks) {
     const keys = [...track.keys]
-      .map((k) => ({ frame: Math.round(k.frame), v: k.v }))
+      .map((k) => ({ frame: Math.max(0, Math.min(durationFrames, Math.round(k.frame))), v: k.v }))
       .sort((a, b) => a.frame - b.frame)
     const deduped: MotionKeyframe[] = []
     for (const k of keys) {
@@ -95,8 +96,8 @@ export function normalizeLanim(lanim: LanimFile): LanimFile {
   }
   const composers = (lanim.composers ?? [])
     .filter((c) => typeof c.id === 'string' && c.id && Array.isArray(c.keys))
-    .map((c) => ({ id: c.id, keys: normalizeComposerKeys(c.keys) }))
-  return { ...lanim, tracks, ...(composers.length ? { composers } : {}) }
+    .map((c) => ({ id: c.id, keys: normalizeComposerKeys(c.keys, durationFrames) }))
+  return { ...lanim, durationFrames, tracks, ...(composers.length ? { composers } : {}) }
 }
 
 /** 帧间线性插值采样：keys 必须按 frame 升序。空轨道返回 0，帧前/帧后取端点值。 */
@@ -218,7 +219,14 @@ export function parseLanimJson(text: string): LanimFile | null {
   }
   if (typeof raw !== 'object' || raw === null) return null
   const obj = raw as Record<string, unknown>
-  if (obj.version !== 1 || typeof obj.fps !== 'number' || typeof obj.durationFrames !== 'number') return null
+  if (
+    obj.version !== 1 ||
+    typeof obj.fps !== 'number' ||
+    !Number.isFinite(obj.fps) ||
+    obj.fps <= 0 ||
+    typeof obj.durationFrames !== 'number' ||
+    !Number.isFinite(obj.durationFrames)
+  ) return null
   if (!Array.isArray(obj.tracks)) return null
   const tracks: MotionTrack[] = []
   for (const tr of obj.tracks) {
@@ -229,7 +237,7 @@ export function parseLanimJson(text: string): LanimFile | null {
     for (const k of t.keys) {
       if (typeof k !== 'object' || k === null) return null
       const kf = k as Record<string, unknown>
-      if (typeof kf.frame !== 'number' || typeof kf.v !== 'number') return null
+      if (typeof kf.frame !== 'number' || !Number.isFinite(kf.frame) || typeof kf.v !== 'number' || !Number.isFinite(kf.v)) return null
       keys.push({ frame: Math.round(kf.frame), v: kf.v })
     }
     tracks.push({ paramId: t.paramId, keys })
@@ -246,7 +254,7 @@ export function parseLanimJson(text: string): LanimFile | null {
       for (const k of ct.keys) {
         if (typeof k !== 'object' || k === null) return null
         const kf = k as Record<string, unknown>
-        if (typeof kf.frame !== 'number' || typeof kf.v !== 'number') return null
+        if (typeof kf.frame !== 'number' || !Number.isFinite(kf.frame) || typeof kf.v !== 'number' || !Number.isFinite(kf.v)) return null
         ckeys.push({ frame: Math.round(kf.frame), v: Math.round(kf.v) })
       }
       composers.push({ id: ct.id, keys: ckeys })
@@ -255,7 +263,7 @@ export function parseLanimJson(text: string): LanimFile | null {
   return normalizeLanim({
     version: 1,
     name: typeof obj.name === 'string' ? obj.name : 'untitled',
-    fps: Math.max(1, obj.fps),
+    fps: obj.fps,
     durationFrames: Math.max(1, Math.round(obj.durationFrames)),
     tracks,
     ...(composers ? { composers } : {}),
@@ -456,6 +464,7 @@ export const useMotionEditorStore = defineStore('motionEditor', {
         })
         return
       }
+      this.onLiveValueChange?.()
       this.upsertComposerKey(id, this.playhead, index)
       const params: Array<{ id: string; val: number; calc: 'set' }> = []
       const skipped: string[] = []
@@ -501,6 +510,11 @@ export const useMotionEditorStore = defineStore('motionEditor', {
       })
       if (bestIdx < 0) return false
       track.keys.splice(bestIdx, 1)
+      if (!track.keys.length) {
+        const def = this.composerDefs[id]
+        const memberIds = def ? def.resolvedMembers.filter((p): p is string => p != null) : []
+        if (memberIds.length) restoreParamDefaults(memberIds)
+      }
       return true
     },
     /** 拖动组合器关键帧：把 fromFrame 的帧移动到 toFrame（帧吸附，目标帧被占则不动）。 */
@@ -587,7 +601,7 @@ export const useMotionEditorStore = defineStore('motionEditor', {
      * 返回被截断的关键帧数量（供模态做风险提示）。
      */
     applyFrameSettings(fps: number, durationFrames: number): number {
-      const newFps = Math.max(1, Math.round(fps))
+      const newFps = Number.isFinite(fps) && fps > 0 ? fps : DEFAULT_FPS
       const newDur = Math.max(1, Math.round(durationFrames))
       let removed = 0
       const emptied: string[] = []
@@ -601,6 +615,14 @@ export const useMotionEditorStore = defineStore('motionEditor', {
         const before = track.keys.length
         track.keys = track.keys.filter((k) => k.frame <= newDur)
         removed += before - track.keys.length
+        if (before > 0 && !track.keys.length) {
+          const def = this.composerDefs[track.id]
+          if (def) {
+            for (const pid of def.resolvedMembers) {
+              if (pid != null) emptied.push(pid)
+            }
+          }
+        }
       }
       if (emptied.length) restoreParamDefaults(emptied)
       this.lanim.fps = newFps

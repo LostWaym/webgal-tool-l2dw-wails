@@ -52,9 +52,15 @@ export interface GifRenderResult {
   height: number
 }
 
+/** 实际有效输出 fps：采样步长下限为 1 帧，输出帧率不超过动画帧率。 */
+export function effectiveOutFps(animFps: number, outFps: number): number {
+  return Math.min(Math.max(0.1, outFps), Math.max(0.1, animFps))
+}
+
 export function computeSampleFrames(startFrame: number, endFrame: number, animFps: number, outFps: number): number[] {
-  const safeFps = Math.max(1, animFps)
-  const step = Math.max(1, safeFps / Math.max(0.1, outFps))
+  const safeFps = Math.max(0.1, animFps)
+  const effFps = effectiveOutFps(safeFps, outFps)
+  const step = Math.max(1, safeFps / effFps)
   const frames: number[] = []
   for (let f = startFrame; f <= endFrame; f += step) {
     frames.push(Math.min(endFrame, Math.round(f)))
@@ -107,11 +113,12 @@ export async function renderLanimToGif(
   let onAbort: (() => void) | null = null
   let pending: { resolve: (message: GifEncodeMessage | null) => void; reject: (err: Error) => void } | null = null
   let workerError: Error | null = null
+  const effectiveFps = effectiveOutFps(opts.animFps, opts.outFps)
   const startRequest: GifEncodeRequest = {
     type: 'start', source: directoryName
       ? { kind: 'files', directory: directoryName, frameCount: frames.length }
       : { kind: 'memory', frames: frameData },
-    width: outW, height: outH, outFps: opts.outFps,
+    width: outW, height: outH, outFps: effectiveFps,
     colors: opts.colors, interframeDiff: opts.interframeDiff, repeat: opts.repeat,
   }
   const fail = (err: Error) => { workerError = err; pending?.reject(err); pending = null }
@@ -202,6 +209,12 @@ export async function renderLanimToGif(
     readback?.dispose()
     if (captureCanvas) captureCanvas.width = captureCanvas.height = 0
     frameData.length = 0
-    if (directoryName) await deleteGifFrameDirectory(directoryName)
+    if (directoryName) {
+      try {
+        await deleteGifFrameDirectory(directoryName)
+      } catch (err) {
+        console.warn('[gifRender] 清理 OPFS 暂存目录失败', err)
+      }
+    }
   }
 }

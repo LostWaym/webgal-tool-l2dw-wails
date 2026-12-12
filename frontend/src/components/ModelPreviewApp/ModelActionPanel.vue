@@ -383,6 +383,26 @@ const figureTransformTemplateInput = computed({
   },
 })
 
+function refreshMotionsAndExpressions() {
+  const id = store.selectedId
+  if (!id || isSpecialId(id) || isFigureGroupId(id)) return
+  const selectedEntry = store.selectedModel
+  if (!selectedEntry || selectedEntry.kind === 'image') return
+  const model = getLive2DModel()
+  if (!model) {
+    motions.value = []
+    expressions.value = []
+    return
+  }
+  motions.value = extractMotions(model)
+  expressions.value = extractExpressions(model)
+}
+
+watch(() => store.modelLoadedVersion, () => {
+  refreshMotionsAndExpressions()
+  syncTransformFromModel()
+})
+
 // 监听模型选择变化
 watch(() => store.selectedId, async (newId, oldId) => {
   motionPath.value = []
@@ -414,6 +434,7 @@ watch(() => store.selectedId, async (newId, oldId) => {
     motions.value = []
     expressions.value = []
     await nextTick()
+    if (store.selectedId !== newId) return
     syncTransformFromModel()
     return
   }
@@ -426,6 +447,7 @@ watch(() => store.selectedId, async (newId, oldId) => {
   }
 
   await nextTick()
+  if (store.selectedId !== newId) return
 
   // 仅当上一次选中的是占位项（或停留在不可用的页签）时才重置为 motionExpression
   // 立绘之间切换时保留当前页签
@@ -447,14 +469,7 @@ watch(() => store.selectedId, async (newId, oldId) => {
     return
   }
 
-  const model = getLive2DModel()
-  if (!model) {
-    console.error('Model not found')
-    return;
-  }
-
-  motions.value = extractMotions(model)
-  expressions.value = extractExpressions(model)
+  refreshMotionsAndExpressions()
   syncTransformFromModel()
 }, { immediate: true })
 
@@ -604,9 +619,7 @@ function onFigureGroupCleanup() {
 function onFigureGroupCenterToAverage() {
   const cur = store.selectedFigureGroup
   if (!cur) return
-  const ids = cur.includeAllFigures
-    ? store.models.map((m) => m.id)
-    : store.flattenFigureGroupTargets(cur.id)
+  const ids = store.flattenFigureGroupTargets(cur.id)
   if (ids.length === 0) {
     msg.error('无可计算锚点的立绘')
     return

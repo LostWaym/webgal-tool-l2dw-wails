@@ -416,6 +416,11 @@ const FILTER_CONFIGS: Record<string, FilterConfig> = {
   },
 }
 
+export function clampRgbChannel(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Math.max(0, Math.min(255, Math.round(value)))
+}
+
 const PROPERTY_CONFIGS: Record<string, PropertyConfig> = {
   blur: { filterName: 'blur', filterProperty: 'blur', defaultValue: 0 },
   brightness: { filterName: 'adjustment', filterProperty: 'brightness', defaultValue: 1 },
@@ -463,7 +468,7 @@ const PROPERTY_CONFIGS: Record<string, PropertyConfig> = {
       const b = filter as BevelFilter
       const g = (b.lightColor >> 8) & 0xff
       const bl = b.lightColor & 0xff
-      b.lightColor = (value << 16) | (g << 8) | bl
+      b.lightColor = (clampRgbChannel(value) << 16) | (g << 8) | bl
     },
     overrideGet: (filter, defaultValue) => {
       if (filter) return ((filter as BevelFilter).lightColor >> 16) & 0xff
@@ -477,7 +482,7 @@ const PROPERTY_CONFIGS: Record<string, PropertyConfig> = {
       const b = filter as BevelFilter
       const r = (b.lightColor >> 16) & 0xff
       const bl = b.lightColor & 0xff
-      b.lightColor = (r << 16) | (value << 8) | bl
+      b.lightColor = (r << 16) | (clampRgbChannel(value) << 8) | bl
     },
     overrideGet: (filter, defaultValue) => {
       if (filter) return ((filter as BevelFilter).lightColor >> 8) & 0xff
@@ -491,7 +496,7 @@ const PROPERTY_CONFIGS: Record<string, PropertyConfig> = {
       const b = filter as BevelFilter
       const r = (b.lightColor >> 16) & 0xff
       const g = (b.lightColor >> 8) & 0xff
-      b.lightColor = (r << 16) | (g << 8) | value
+      b.lightColor = (r << 16) | (g << 8) | clampRgbChannel(value)
     },
     overrideGet: (filter, defaultValue) => {
       if (filter) return (filter as BevelFilter).lightColor & 0xff

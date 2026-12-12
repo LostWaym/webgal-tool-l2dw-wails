@@ -234,6 +234,8 @@ export const useModelStore = defineStore('models', {
     figureFocusStates: {} as Record<string, FocusState>,
     /** 眨眼状态：按 modelId 索引（仅 live2d 模型，仅运行时） */
     figureBlinkStates: {} as Record<string, BlinkState>,
+    /** 模型加载完成版本号（由 Stage.vue 在模型就绪后递增，供 ModelActionPanel 刷新动作/表情） */
+    modelLoadedVersion: 0,
   }),
   getters: {
     selectedModel(state): ModelEntry | null {
@@ -445,10 +447,20 @@ export const useModelStore = defineStore('models', {
       this.selectedId = id
     },
     move(fromIndex: number, toIndex: number): void {
-      if (fromIndex === toIndex) return
+      const len = this.models.length
+      if (
+        !Number.isInteger(fromIndex) ||
+        !Number.isInteger(toIndex) ||
+        fromIndex < 0 || fromIndex >= len ||
+        toIndex < 0 || toIndex >= len ||
+        fromIndex === toIndex
+      ) return
       const models = this.models
       const [item] = models.splice(fromIndex, 1)
       models.splice(toIndex, 0, item)
+    },
+    notifyModelLoaded(): void {
+      this.modelLoadedVersion++
     },
     toggleVisible(id: string): void {
       const model = this.models.find((m) => m.id === id)
@@ -668,12 +680,22 @@ export const useModelStore = defineStore('models', {
       const parsed = JSON.parse(content)
       const list = Array.isArray(parsed?.snapshots) ? parsed.snapshots : Array.isArray(parsed) ? parsed : null
       if (!list) return 0
+      const existingIds = new Set(this.transformSnapshots.map((s) => s.id))
       const imported: TransformSnapshot[] = []
       for (const raw of list) {
-        if (typeof raw?.name !== 'string' || typeof raw?.x !== 'number' || typeof raw?.y !== 'number') continue
-        if (typeof raw?.rotation !== 'number' || typeof raw?.scale?.x !== 'number' || typeof raw?.scale?.y !== 'number') continue
+        if (
+          typeof raw?.name !== 'string' ||
+          !Number.isFinite(raw?.x) ||
+          !Number.isFinite(raw?.y) ||
+          !Number.isFinite(raw?.rotation) ||
+          !Number.isFinite(raw?.scale?.x) ||
+          !Number.isFinite(raw?.scale?.y)
+        ) continue
+        const rawId = typeof raw.id === 'string' && raw.id ? raw.id : ''
+        const id = rawId && !existingIds.has(rawId) ? rawId : crypto.randomUUID()
+        existingIds.add(id)
         imported.push({
-          id: typeof raw.id === 'string' && raw.id ? raw.id : crypto.randomUUID(),
+          id,
           name: raw.name,
           x: raw.x,
           y: raw.y,
@@ -955,11 +977,17 @@ export const useModelStore = defineStore('models', {
       }
 
       const ignoreIds = new Set(this.models.filter((m) => m.ignoreFigureGroupSelect).map((m) => m.id))
-      const result: string[] = group.targetIds.filter((id) => !ignoreIds.has(id))
+      const seen = new Set<string>()
+      const result: string[] = []
+      const append = (id: string) => {
+        if (!ignoreIds.has(id) && !seen.has(id)) {
+          seen.add(id)
+          result.push(id)
+        }
+      }
+      for (const id of group.targetIds) append(id)
       for (const nestedId of group.targetGroupIds) {
-        result.push(
-          ...this.flattenFigureGroupTargets(nestedId, visited).filter((id) => !ignoreIds.has(id)),
-        )
+        for (const id of this.flattenFigureGroupTargets(nestedId, visited)) append(id)
       }
       return result
     },

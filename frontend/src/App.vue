@@ -147,7 +147,7 @@ function onKeydown(e: KeyboardEvent) {
   }
   if (ctrlOnly && key === 'r') {
     e.preventDefault()
-    if (e.repeat || isInputFocused()) return
+    if (e.repeat || isInputFocused() || isTransforming.value) return
     if (focusVisible.value) {
       void focusMode.value?.reload()
     } else if (store.selectedModel?.kind === 'live2d' && stageVisible.value) {

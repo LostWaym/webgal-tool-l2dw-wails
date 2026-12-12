@@ -13,6 +13,8 @@ export function isCubism2(model: Live2DModel): boolean {
   return typeof (model.internalModel.coreModel as any)?.setParameterValueById !== 'function'
 }
 
+const installedQueues = new WeakSet<object>()
+
 /** 配置独立预览模型的动作时钟，不更改其他模型的计时。 */
 export function configurePreviewPlaybackClocks(models: Live2DModel[]): boolean {
   const clock = getCubism2Clock()
@@ -32,6 +34,8 @@ export function configurePreviewPlaybackClocks(models: Live2DModel[]): boolean {
       const origin = clock.getUserTimeMSec()
       const elapsedOrigin = model.elapsedTime
       for (const queue of queues) {
+        if (installedQueues.has(queue)) continue
+        installedQueues.add(queue)
         for (const method of ['startMotion', 'updateParam'] as const) {
           const original = queue[method]
           queue[method] = function (...args: any[]) {
@@ -47,7 +51,8 @@ export function configurePreviewPlaybackClocks(models: Live2DModel[]): boolean {
       }
     } else {
       for (const queue of queues) {
-        if (typeof queue.startMotion !== 'function') continue
+        if (typeof queue.startMotion !== 'function' || installedQueues.has(queue)) continue
+        installedQueues.add(queue)
         const start = queue.startMotion
         queue.startMotion = function (...args: any[]) {
           args[2] = model.elapsedTime

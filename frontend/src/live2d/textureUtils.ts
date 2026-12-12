@@ -18,7 +18,7 @@ export function clearModelTextureRecords(modelId: string): void {
     if (key.startsWith(`${modelId}|`)) records.delete(key)
   }
 }
-let pollTimer: ReturnType<typeof setInterval> | null = null
+
 
 function recordKey(modelId: string, absPath: string): string {
   return `${modelId}|${absPath}`
@@ -102,7 +102,13 @@ export function createTextureWatcher(
   getLive2dById: () => Map<string, Live2DModel>,
   getJsonPathByModelId: () => Map<string, string>,
 ): TextureWatcher {
+  let pollTimer: ReturnType<typeof setInterval> | null = null
+  let polling = false
+
   async function pollOnce(): Promise<void> {
+    if (polling) return
+    polling = true
+    try {
     const byId = getLive2dById()
     const pathById = getJsonPathByModelId()
     for (const [modelId, model] of byId) {
@@ -131,6 +137,9 @@ export function createTextureWatcher(
           await reloadTextureAt(model, i, abs)
         }
       }
+    }
+    } finally {
+      polling = false
     }
   }
 

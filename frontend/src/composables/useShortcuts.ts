@@ -132,6 +132,14 @@ function buildTransformData(
   }
 }
 
+export function replaceTemplateTokens(template: string, replacements: Record<string, string>): string {
+  let result = template
+  for (const [token, value] of Object.entries(replacements)) {
+    result = result.replace(token, () => value)
+  }
+  return result
+}
+
 // 快捷键处理（外层独立，方便管理）
 const handler = {
   modelFigure: (shouldShowToast: boolean = true): Inst | null => {
@@ -147,7 +155,7 @@ const handler = {
       }
       const imgPath = getResourceRelativePath(entry.imageUrl, 'figure')
       const template = store.imageFigureTemplate
-      const line = template.replace('%img_path%', imgPath).replace('%img_name%', entry.name)
+      const line = replaceTemplateTokens(template, { '%img_path%': imgPath, '%img_name%': entry.name })
       const inst = parseInst(line)
 
       console.log('[Shortcut] imageFigure:', { entry, imgPath, inst })
@@ -176,7 +184,7 @@ const handler = {
     var meArgs = emptyInst.toArgsString()
 
     // 模板替换
-    const line = template.replace('%conf_path%', figurePath).replace('%name%', name).replace('%me%', meArgs)
+    const line = replaceTemplateTokens(template, { '%conf_path%': figurePath, '%name%': name, '%me%': meArgs })
 
     // 解析指令
     const inst = parseInst(line)
@@ -229,8 +237,8 @@ const handler = {
       const template = store.imageTransformTemplate
       const transformData = buildTransformData(x, y, scaleX, scaleY, rotation, filters)
       const line = template
-        .replace('%me%', JSON.stringify(transformData))
-        .replace('%img_name%', entry.name)
+        .replace('%me%', () => JSON.stringify(transformData))
+        .replace('%img_name%', () => entry.name)
 
       const inst = parseInst(line)
 
@@ -253,7 +261,7 @@ const handler = {
 
     const transformData = buildTransformData(x, y, scaleX, scaleY, rotation, filters) // to %me%
 
-    const line = template.replace('%me%', JSON.stringify(transformData)).replace('%name%', name)
+    const line = replaceTemplateTokens(template, { '%me%': JSON.stringify(transformData), '%name%': name })
 
     const inst = parseInst(line)
 
@@ -296,7 +304,7 @@ const handler = {
     // todo: 实现隐藏立绘指令逻辑
 
     const template = "changeFigure: -id=%name% -writeDefault;";
-    const line = template.replace('%name%', name ?? '')
+    const line = replaceTemplateTokens(template, { '%name%': name ?? '' })
 
     const inst = parseInst(line)
 
@@ -319,7 +327,7 @@ const handler = {
 
     const template = store.bgTemplate
 
-    const line = template.replace('%bg_path%', bgPath ?? '')
+    const line = replaceTemplateTokens(template, { '%bg_path%': bgPath ?? '' })
 
     const inst = parseInst(line)
 
@@ -343,7 +351,7 @@ const handler = {
     const template = store.bgTransformTemplate
 
     const transformData = buildTransformData(x, y, scaleX, scaleY, rotation, filters) // to %me%
-    const line = template.replace('%me%', JSON.stringify(transformData))
+    const line = replaceTemplateTokens(template, { '%me%': JSON.stringify(transformData) })
 
     const inst = parseInst(line)
 
@@ -379,7 +387,7 @@ const handler = {
     const template = store.stageTransformTemplate
 
     const transformData = buildTransformData(x, y, scaleX, scaleY, rotation, filters) // to %me%
-    const line = template.replace('%me%', JSON.stringify(transformData))
+    const line = replaceTemplateTokens(template, { '%me%': JSON.stringify(transformData) })
 
     const inst = parseInst(line)
 
@@ -410,7 +418,7 @@ const handler = {
       stage.rotation - camera.rotation,
       pickNonDefaultFilters(store.getFilterState(SpecialId.StageMain)),
     )
-    const inst = parseInst(store.stageTransformTemplate.replace('%me%', JSON.stringify(data)))
+    const inst = parseInst(replaceTemplateTokens(store.stageTransformTemplate, { '%me%': JSON.stringify(data) }))
     if (shouldShowToast) useMessage().success('复制镜头对应的主场景变换指令成功!!')
     return inst
   },
@@ -563,6 +571,11 @@ function runShortcutForFigureGroup(key: string): void {
   const figureTargets = store.flattenFigureGroupTargets(id)
   const lines: string[] = []
 
+  const runHandlerSilent = (entry: ShortcutEntry): unknown => {
+    const fn = (handler as Record<string, unknown>)[entry.handlerKey]
+    return typeof fn === 'function' ? (fn as (shouldShowToast?: boolean) => unknown)(false) : null
+  }
+
   const tryRun = (entry: ShortcutEntry): void => {
     const fn = (handler as Record<string, unknown>)[entry.handlerKey]
     if (typeof fn !== 'function') return
@@ -589,7 +602,7 @@ function runShortcutForFigureGroup(key: string): void {
       (s) => s.key === key && s.targets.includes('background'),
     )
     const bgInst = bgEntry
-      ? bgEntry.run()
+      ? runHandlerSilent(bgEntry)
       : handler.bgTransform(false)
     if (bgInst) lines.push(...resultToLines(bgInst))
   }
@@ -601,7 +614,7 @@ function runShortcutForFigureGroup(key: string): void {
     )
     const stageInst = group.applyCameraToStageCopy
       ? handler.cameraTransform(false)
-      : stageEntry ? stageEntry.run() : handler.stageTransform(false)
+      : stageEntry ? runHandlerSilent(stageEntry) : handler.stageTransform(false)
     if (group.applyCameraToStageCopy && !stageInst) return
     if (stageInst) lines.push(...resultToLines(stageInst))
   }

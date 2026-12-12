@@ -193,6 +193,12 @@ export function listParts(selectedModelId: string | null): PartEntry[] {
    physics 对象未挂载（异步加载中/无物理）时返回 [] 且不写缓存，待就绪后下一轮提取。 */
 const physicsOutputCache = new Map<string, string[]>()
 
+/** 清理指定模型（或全部模型）的物理输出参数缓存。 */
+export function clearPhysicsOutputCache(modelId?: string): void {
+  if (modelId === undefined) physicsOutputCache.clear()
+  else physicsOutputCache.delete(modelId)
+}
+
 /** 列出被 Live2D 物理系统驱动的参数 id（去重）。模型不存在或物理未就绪返回空数组。 */
 export function listPhysicsOutputIds(selectedModelId: string | null): string[] {
   if (!selectedModelId) return []
@@ -330,16 +336,19 @@ function readParametersInternal(model: Live2DModel): ParamEntry[] {
 
   // Cubism 4：getParameterCount / getParameterId / getParameterValueById
   // 这条是 Cubism 4 的"按 index 枚举"风格；min/max 用 getParameterMinimumValue/MaximumValue(i)
-  const pcount = typeof core.getParameterCount === 'function' ? core.getParameterCount() : -1
-  if (pcount > 0 && typeof core.getParameterValueById === 'function') {
+  if (typeof core.getParameterCount === 'function' && typeof core.getParameterValueById === 'function') {
+    const pcount = core.getParameterCount()
+    if (!Number.isFinite(pcount) || pcount <= 0) return []
+    const ids = core._parameterIds
+    if (!Array.isArray(ids)) return []
     const out: ParamEntry[] = []
     for (let i = 0; i < pcount; i++) {
-      const id = core._parameterIds[i]
+      const id = ids[i]
       if (!id) continue
       out.push({
         id: String(id),
-        min: core.getParameterMinimumValue(i),
-        max: core.getParameterMaximumValue(i),
+        min: typeof core.getParameterMinimumValue === 'function' ? core.getParameterMinimumValue(i) : 0,
+        max: typeof core.getParameterMaximumValue === 'function' ? core.getParameterMaximumValue(i) : 0,
         value:
           typeof core.getParameterDefaultValue === 'function'
             ? core.getParameterDefaultValue(i)
@@ -355,24 +364,27 @@ function readParametersInternal(model: Live2DModel): ParamEntry[] {
   const ctx = (core as any).getModelContext?.()
   const totalParams: number | undefined = ctx?._$qo
   const params2: Array<{ id: string }> | undefined = ctx?._$pb
-  const params:Array<any> = (core as any)._$MT._$vo._$4S
+  const params: Array<any> | undefined = (core as any)._$MT?._$vo?._$4S
   if (
     typeof totalParams === 'number' &&
     totalParams > 0 &&
     Array.isArray(params2) &&
-    params2.length > 0
+    params2.length > 0 &&
+    Array.isArray(params)
   ) {
     const out: ParamEntry[] = []
-    for (let i = 0; i < totalParams; i++) {
+    const limit = Math.min(totalParams, params2.length, params.length)
+    for (let i = 0; i < limit; i++) {
       const entry = params2[i]
       const id = entry && typeof entry === 'object' && entry.id ? String(entry.id) : ''
       if (!id) continue
       const p = params[i]
+      if (!p || typeof p !== 'object') continue
       out.push({
         id,
-        min: p._$TT,
-        max: p._$LT,
-        value: p._$FS,
+        min: Number.isFinite(p._$TT) ? p._$TT : 0,
+        max: Number.isFinite(p._$LT) ? p._$LT : 0,
+        value: Number.isFinite(p._$FS) ? p._$FS : 0,
       })
     }
     return out
@@ -387,11 +399,14 @@ function readPartsInternal(model: Live2DModel): PartEntry[] {
 
   // Cubism 4：getPartCount / getPartIdByIndex / getPartOpacityByIndex
   // 这条是 Cubism 4 的"按 index 枚举"风格；part id 本身就是显示名
-  const count = typeof core.getPartCount === 'function' ? core.getPartCount() : -1
-  if (count > 0 && typeof core.getPartOpacityByIndex === 'function') {
+  if (typeof core.getPartCount === 'function' && typeof core.getPartOpacityByIndex === 'function') {
+    const count = core.getPartCount()
+    if (!Number.isFinite(count) || count <= 0) return []
+    const partIds = core._partIds
+    if (!Array.isArray(partIds)) return []
     const out: PartEntry[] = []
     for (let i = 0; i < count; i++) {
-      const partId = core._partIds[i]
+      const partId = partIds[i]
       if (!partId) continue
       const name = String(partId)
       out.push({
@@ -411,7 +426,8 @@ function readPartsInternal(model: Live2DModel): PartEntry[] {
     // i 本身就是 part id；显示名从 e._$NL.id 读
     for (let i = 0; i < partsArr.length; i++) {
       const e = partsArr[i]
-      const displayName = e._$NL.id
+      const displayName = e?._$NL?.id
+      if (typeof displayName !== 'string' || !displayName) continue
       out.push({
         id: displayName,
         name: displayName,

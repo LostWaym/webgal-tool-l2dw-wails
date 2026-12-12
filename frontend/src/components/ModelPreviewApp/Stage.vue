@@ -8,6 +8,7 @@ import { useModelStore } from '../../stores/previewStore'
 import type { FigureGroupEntry, FocusState, ModelEntry } from '../../stores/previewStore'
 import { toFileUrl } from '../../path_utils'
 import { L2dwContainer } from '../../live2d/L2dwContainer'
+import { clearPhysicsOutputCache } from '../../live2d/coreAdapter'
 import { SpecialId, MIN_CAMERA_SCALE } from '../../live2d/specialIds'
 import { OpenEditor, OpenActorEditor, OpenMotionEditor, GetNextArgMode, SetNextArgMode } from '../../../wailsjs/go/main/App'
 import type { WmdlModelItem } from '../../stores/wmdlTypes'
@@ -97,6 +98,7 @@ type AxisLock = 'none' | GuideAxis
 type GuideMode = 'none' | 'delete' | GuideAxis
 
 const transformMode = ref<TransformMode>('none')
+const transformTargetId = ref<string | null>(null)
 const axisLock = ref<AxisLock>('none')
 const isTransforming = computed(() => transformMode.value !== 'none')
 defineExpose({ hasPendingTransform: computed(() => isTransforming.value && transformMode.value !== 'l') })
@@ -104,7 +106,7 @@ const guideMode = ref<GuideMode>('none')
 const guideCandidate = shallowRef<PreviewGuide>()
 const snappedGuides = shallowRef<readonly PreviewGuide[]>([])
 const altHeldInMove = ref(false)
-const isGuideMove = computed(() => transformMode.value === 'g' && !!store.selectedId)
+const isGuideMove = computed(() => transformMode.value === 'g' && !!(transformTargetId.value ?? store.selectedId))
 const isMoveAltActive = computed(() => isGuideMove.value && altHeldInMove.value)
 const guidesVisible = computed(() =>
   alwaysShowGuides.value || props.guideManagerVisible || guideMode.value !== 'none' || isMoveAltActive.value,
@@ -468,8 +470,11 @@ let groupStartScaleX = 1
 let groupStartScaleY = 1
 let groupStartRotation = 0
 
-function getTransformTarget(): PIXI.Container | undefined {
-  const id = store.selectedId
+function getActiveTransformId(): string | null {
+  return isTransforming.value ? transformTargetId.value : store.selectedId
+}
+
+function getTransformTarget(id: string | null = getActiveTransformId()): PIXI.Container | undefined {
   if (!id) return undefined
   if (isSpecialId(id)) {
     return previewRuntime.specialContainers.get(id)
@@ -478,8 +483,8 @@ function getTransformTarget(): PIXI.Container | undefined {
 }
 
 /** 当前选中是否为立绘组 */
-function isCurrentFigureGroup(): boolean {
-  return !!store.selectedId && isFigureGroupId(store.selectedId)
+function isCurrentFigureGroup(id: string | null = getActiveTransformId()): boolean {
+  return !!id && isFigureGroupId(id)
 }
 
 /**
@@ -490,23 +495,24 @@ function isCurrentFigureGroup(): boolean {
  * 收集到的容器在 startTransform 期间会被 reparent 到 groupContainer，
  * 并由 startTransform 保证 backgroundContainer 在组内 zIndex 最低。
  */
-function getFigureGroupTargetContainers(): { containers: PIXI.Container[]; ids: string[] } {
-  const id = store.selectedId
+function getFigureGroupTargetContainers(id: string | null = getActiveTransformId()): { containers: PIXI.Container[]; ids: string[] } {
   if (!id || !isFigureGroupId(id)) return { containers: [], ids: [] }
   const group = store.figureGroups.find((g) => g.id === id)
   if (!group) return { containers: [], ids: [] }
 
   const figureIds = store.flattenFigureGroupTargets(id)
   const containers: PIXI.Container[] = []
+  const ids: string[] = []
   for (const fid of figureIds) {
     const c = previewRuntime.modelWrappers.get(fid)
-    if (c) containers.push(c)
+    if (c && !c.destroyed) {
+      containers.push(c)
+      ids.push(fid)
+    }
   }
 
-  const ids: string[] = [...figureIds]
-
   // includeBackground 时把背景容器也加进去（Bug 2 修复）
-  if (group.includeBackground && backgroundContainer) {
+  if (group.includeBackground && backgroundContainer && !backgroundContainer.destroyed) {
     containers.push(backgroundContainer)
     ids.push(SpecialId.BgContainer)
   }
@@ -566,7 +572,7 @@ function refreshTransformHint() {
     transformHint.y = f.y.toFixed(2)
     return
   }
-  const id = store.selectedId
+  const id = getActiveTransformId()
   if (id && isFigureGroupId(id)) {
     // 立绘组：显示组中心
     const group = store.figureGroups.find((g) => g.id === id)
@@ -612,9 +618,10 @@ function startTransform(mode: TransformMode) {
       msg.warning('仅 Live2D 立绘支持注视调整')
       return
     }
-    const target = getTransformTarget()
-    if (!target) return
+    const target = getTransformTarget(id)
+    if (!target || target.destroyed) return
 
+    transformTargetId.value = id
     transformMode.value = mode
     axisLock.value = 'none'
     baseInitialized = false
@@ -647,24 +654,26 @@ function startTransform(mode: TransformMode) {
     return
   }
 
-  transformMode.value = mode
-  axisLock.value = 'none'
-  baseInitialized = false
-  rotationState = null
-
   const id = store.selectedId
+  if (!id) return
 
-  if (id && isFigureGroupId(id)) {
+  if (isFigureGroupId(id)) {
     // 立绘组：先清理无效目标
     store.cleanupInvalidFigureGroupTargets(id)
 
     const group = store.figureGroups.find((g) => g.id === id)
     if (!group) return
 
+    transformTargetId.value = id
+    transformMode.value = mode
+    axisLock.value = 'none'
+    baseInitialized = false
+    rotationState = null
+
     // editAnchorOnly 时只改锚点本身：跳过 reparent + snapshot，让 endTransform 走 "仅 reset groupContainer" 分支
     const lockTarget = group.editAnchorOnly === true
 
-    const { containers: containerList, ids } = lockTarget ? { containers: [], ids: [] } : getFigureGroupTargetContainers()
+    const { containers: containerList, ids } = lockTarget ? { containers: [], ids: [] } : getFigureGroupTargetContainers(id)
     const containers = containerList
     const groupContainer = ensureGroupContainer(group)
 
@@ -751,7 +760,7 @@ function startTransform(mode: TransformMode) {
     }
 
     emitter.emit(StageEvents.TransformStart, true)
-    emitter.emit(StageEvents.TransformChange, store.selectedId)
+    emitter.emit(StageEvents.TransformChange, id)
     refreshTransformHint()
     updateFigureGroupCrosshair()
 
@@ -764,8 +773,14 @@ function startTransform(mode: TransformMode) {
     return
   }
 
-  const target = getTransformTarget()
-  if (!target) return
+  const target = getTransformTarget(id)
+  if (!target || target.destroyed) return
+
+  transformTargetId.value = id
+  transformMode.value = mode
+  axisLock.value = 'none'
+  baseInitialized = false
+  rotationState = null
 
   // 缓存模型的初始状态
   startX = target.x
@@ -777,7 +792,7 @@ function startTransform(mode: TransformMode) {
 
   beginTransformVisual(target)
   emitter.emit(StageEvents.TransformStart, true)
-  emitter.emit(StageEvents.TransformChange, store.selectedId)
+  emitter.emit(StageEvents.TransformChange, id)
   refreshTransformHint()
 }
 
@@ -791,17 +806,19 @@ function cancelTransform() {
     return
   }
 
-  const id = store.selectedId
+  const id = getActiveTransformId()
   if (id && isFigureGroupId(id)) {
     // 立绘组：还原每个 target 到 startTransform 前的 rts（其 parent 未变）
     for (const entry of groupDummyEntries) {
-      entry.target.position.set(entry.originalLocalX, entry.originalLocalY)
-      entry.target.scale.set(entry.originalScaleX, entry.originalScaleY)
-      entry.target.rotation = entry.originalRotation
+      if (!entry.target.destroyed) {
+        entry.target.position.set(entry.originalLocalX, entry.originalLocalY)
+        entry.target.scale.set(entry.originalScaleX, entry.originalScaleY)
+        entry.target.rotation = entry.originalRotation
+      }
     }
     // 销毁所有 dummy
     for (const entry of groupDummyEntries) {
-      entry.dummy.destroy()
+      if (!entry.dummy.destroyed) entry.dummy.destroy()
     }
     // g 模式：把 store.group.x/y 还原到 start 前的值
     if (transformMode.value === 'g') {
@@ -814,8 +831,8 @@ function cancelTransform() {
     return
   }
 
-  const target = getTransformTarget()
-  if (target) {
+  const target = getTransformTarget(id)
+  if (target && !target.destroyed) {
     if (transformMode.value === 'g') {
       target.x = startX
       target.y = startY
@@ -836,7 +853,7 @@ function endTransform() {
     return
   }
 
-  const id = store.selectedId
+  const id = getActiveTransformId()
   if (id && isFigureGroupId(id)) {
 
     if (groupDummyEntries.length > 0)
@@ -846,11 +863,11 @@ function endTransform() {
       // target 物理上一直在原父下，无需 reparent。
       // 先同步所有 target 的 rts 到 store
       for (const entry of groupDummyEntries) {
-        store.syncTransformFromModel(entry.id)
+        if (!entry.target.destroyed) store.syncTransformFromModel(entry.id)
       }
       // 再销毁所有 dummy
       for (const entry of groupDummyEntries) {
-        entry.dummy.destroy()
+        if (!entry.dummy.destroyed) entry.dummy.destroy()
       }
       groupDummyEntries = []
     }
@@ -860,6 +877,7 @@ function endTransform() {
   }
 
   transformMode.value = 'none'
+  transformTargetId.value = null
   clearTransformVisual()
   altHeldInMove.value = false
   updateSnappedGuides()
@@ -869,10 +887,10 @@ function endTransform() {
   rotationState = null
   groupDummyEntries = []
   emitter.emit(StageEvents.TransformStart, false)
-  emitter.emit(StageEvents.TransformChange, store.selectedId)
+  emitter.emit(StageEvents.TransformChange, id)
   // 同步变换到 store
-  if (store.selectedId) {
-    store.syncTransformFromModel(store.selectedId)
+  if (id) {
+    store.syncTransformFromModel(id)
   }
   refreshTransformHint()
   updateFigureGroupCrosshair()
@@ -881,11 +899,12 @@ function endTransform() {
 /** 清理注视模式：销毁方框并复位模式状态（不改动注视值） */
 function cleanupFocusMode() {
   if (focusBox) {
-    focusBox.destroy()
+    if (!focusBox.destroyed) focusBox.destroy()
     focusBox = null
   }
   focusTargetId = null
   focusSavedState = null
+  transformTargetId.value = null
   transformMode.value = 'none'
   axisLock.value = 'none'
   baseInitialized = false
@@ -900,7 +919,7 @@ function cleanupFocusMode() {
 function applyFocusFromPointer(clientX: number, clientY: number) {
   if (!app || !focusTargetId) return
   const wrapper = previewRuntime.modelWrappers.get(focusTargetId)
-  if (!wrapper) return
+  if (!wrapper || wrapper.destroyed) return
 
   const canvas = app.view as HTMLCanvasElement
   const rect = canvas.getBoundingClientRect()
@@ -1468,7 +1487,7 @@ function updateFigureGroupCrosshair() {
     if (ch) ch.visible = false
   }
   if (isMoveAltActive.value) return
-  const id = store.selectedId
+  const id = getActiveTransformId()
   if (id && isFigureGroupId(id)) {
     const c = groupContainers.get(id)
     if (c) {
@@ -1613,7 +1632,7 @@ async function restoreLoadedFigure(id: string) {
 }
 
 function isCurrentFigure(entry: ModelEntry, wrapper?: L2dwContainer) {
-  return !!app && !wrapper?.destroyed && store.models.includes(entry)
+  return !!app && !!wrapper && !wrapper.destroyed && store.models.includes(entry)
 }
 
 async function buildFigure(entry: ModelEntry) {
@@ -1639,9 +1658,10 @@ async function loadOne(id: string) {
   try {
     const wrapper = await buildFigure(entry)
     if (!isCurrentFigure(entry, wrapper)) return
+    store.notifyModelLoaded()
     try { await restoreLoadedFigure(id) }
     catch (err) { console.warn('Failed to restore figure state:', err) }
-    if (isCurrentFigure(entry, wrapper)) store.selectedId = id
+    if (isCurrentFigure(entry, wrapper) && !isTransforming.value) store.selectedId = id
   } catch (err) {
     console.error('Failed to load figure:', err)
   }
@@ -1656,17 +1676,33 @@ async function loadImageFigure(entry: ModelEntry, wrapper: L2dwContainer) {
   // 等待图片纹理加载完成再读取尺寸
   const texture = await new Promise<PIXI.Texture>((resolve, reject) => {
     const loader = new PIXI.Loader()
+    let settled = false
+    const finish = (cb: () => void) => {
+      if (settled) return
+      settled = true
+      loader.destroy()
+      cb()
+    }
     loader.add('image', toFileUrl(entry.imageUrl!), {
       loadType: LoaderResource.LOAD_TYPE.IMAGE,
     })
-    loader.onError.add((_, __, err) => reject(err))
+    loader.onError.add((_, __, err) => finish(() => reject(err)))
     loader.load((_, resources) => {
-      if (resources.image?.texture) resolve(resources.image.texture)
-      else reject(resources.image?.error || new Error('Failed to load image'))
+      const tex = resources.image?.texture
+      const err = resources.image?.error
+      finish(() => {
+        if (tex) resolve(tex)
+        else reject(err || new Error('Failed to load image'))
+      })
     })
   })
 
-  if (wrapper.destroyed) return
+  if (wrapper.destroyed) {
+    if (texture !== PIXI.Texture.WHITE && texture !== PIXI.Texture.EMPTY) {
+      texture.destroy(true)
+    }
+    return
+  }
   const sprite = new PIXI.Sprite(texture)
   sprite.anchor.set(0.5)
   // FitInside: 长边贴齐 stage 边界，整体不被裁剪
@@ -1759,12 +1795,14 @@ async function reloadOne(id: string) {
   try {
     const hasConfigFile = !!entry.wmdlConfig?.wmdlFilePath
     if (hasConfigFile && !(await store.reloadWmdlConfig(id))) throw new Error('未找到模型配置文件')
-    if (!isCurrentFigure(entry)) return
+    if (!app || !store.models.includes(entry)) return
+    if (!entry.wmdlModels.length) throw new Error('模型配置中没有可用的子模型')
     restoreSelection = store.selectedId === id
     if (restoreSelection) store.selectedId = null
     removeOne(id)
     wrapper = await buildFigure(entry)
     if (!isCurrentFigure(entry, wrapper)) return
+    store.notifyModelLoaded()
     await restoreLoadedFigure(id)
     if (!isCurrentFigure(entry, wrapper)) return
     msg.success(hasConfigFile ? '已从磁盘重新加载配置' : '已重新加载 Live2D 模型')
@@ -1773,7 +1811,7 @@ async function reloadOne(id: string) {
     msg.error(`重载模型失败：${error}`)
   } finally {
     reloadingModels.delete(id)
-    if (restoreSelection && store.selectedId === null && isCurrentFigure(entry)) {
+    if (restoreSelection && store.selectedId === null && app && store.models.includes(entry)) {
       store.selectedId = id
     }
   }
@@ -1784,11 +1822,26 @@ function removeOne(id: string) {
   const wrapper = containersById.get(id)
   if (!wrapper) return
   const wmdl = previewRuntime.wmdlSubModels.get(id)
-  if (wmdl?.mainWrapper === wrapper) {
-    for (const subId of wmdl.subModelIds) live2dById.delete(subId)
+  const isLive2d = wmdl?.mainWrapper === wrapper
+  if (isLive2d) {
+    for (const subId of wmdl.subModelIds) {
+      live2dById.delete(subId)
+      clearPhysicsOutputCache(subId)
+    }
     previewRuntime.wmdlSubModels.delete(id)
   }
+  clearPhysicsOutputCache(id)
   containersById.delete(id)
+  if (!isLive2d) {
+    for (const child of wrapper.children) {
+      if (child instanceof PIXI.Sprite) {
+        const tex = child.texture
+        if (tex && tex !== PIXI.Texture.WHITE && tex !== PIXI.Texture.EMPTY) {
+          tex.destroy(true)
+        }
+      }
+    }
+  }
   wrapper.destroy({ children: true })
 }
 
@@ -1843,10 +1896,10 @@ function attachDomHandlers() {
   }
 
   function applyMove(alt: boolean) {
-    const id = store.selectedId
-    const target = getTransformTarget()
+    const id = getActiveTransformId()
+    const target = getTransformTarget(id)
     const viewport = getStageViewport()
-    if (!id || !target?.parent || !viewport) {
+    if (!id || !target?.parent || target.destroyed || !viewport) {
       updateSnappedGuides()
       updateMoveCrosshair()
       return
@@ -1881,11 +1934,11 @@ function attachDomHandlers() {
   }
 
   function applyRotation(alt: boolean) {
-    const id = store.selectedId
+    const id = getActiveTransformId()
     if (!id) return
-    const group = isCurrentFigureGroup()
-    const target = getTransformTarget()
-    if (!target) return
+    const group = isCurrentFigureGroup(id)
+    const target = getTransformTarget(id)
+    if (!target || target.destroyed) return
     const initialRotation = group ? groupStartRotation : startRotation
     target.rotation = resolveRotationAngle(
       initialRotation,
@@ -2028,13 +2081,14 @@ function attachDomHandlers() {
       if (isCurrentFigureGroup()) {
         handleFigureGroupPointerMove(e)
         if (transformMode.value === 'r') return
-        emitter.emit(StageEvents.TransformChange, store.selectedId)
+        emitter.emit(StageEvents.TransformChange, getActiveTransformId())
         refreshTransformHint()
         return
       }
 
-      const target = getTransformTarget()
-      if (target) {
+      const activeId = getActiveTransformId()
+      const target = getTransformTarget(activeId)
+      if (target && !target.destroyed) {
         if (transformMode.value === 'r') {
           if (!baseInitialized) {
             startScreenMP = pixiToClientCoords(target, { x: 0, y: 0 }, app!)
@@ -2052,7 +2106,9 @@ function attachDomHandlers() {
             const p = toScreen(e.clientX, e.clientY)
             const dx = p.x - startScreenMP.x
             const dy = p.y - startScreenMP.y
-            startDist = Math.sqrt(dx * dx + dy * dy)
+            const dist = Math.sqrt(dx * dx + dy * dy)
+            if (dist < 1e-6) return
+            startDist = dist
           }
           baseInitialized = true
         }
@@ -2064,7 +2120,7 @@ function attachDomHandlers() {
           const dy = p.y - startScreenMP.y
           const dist = Math.sqrt(dx * dx + dy * dy)
           const factor = dist > 0 && startDist > 0 ? dist / startDist : 1
-          if (store.selectedId === SpecialId.Camera) {
+          if (activeId === SpecialId.Camera) {
             target.scale.set(Math.max(MIN_CAMERA_SCALE, startScaleX * factor))
           } else if (axisLock.value === 'x') {
             target.scale.x = startScaleX * factor
@@ -2075,7 +2131,7 @@ function attachDomHandlers() {
             target.scale.y = startScaleY * factor
           }
         }
-        emitter.emit(StageEvents.TransformChange, store.selectedId)
+        emitter.emit(StageEvents.TransformChange, activeId)
         refreshTransformHint()
       }
       return
@@ -2088,11 +2144,12 @@ function attachDomHandlers() {
    * scale/rotation 直接复制。
    */
   function syncDummyToTarget(gc: PIXI.Container) {
-    if (groupDummyEntries.length === 0) return
+    if (groupDummyEntries.length === 0 || gc.destroyed) return
     stageMain?.updateTransform()
     for (const entry of groupDummyEntries) {
       const t = entry.target
       const d = entry.dummy
+      if (t.destroyed || !t.parent || d.destroyed) continue
       const worldPos = gc.toGlobal(d.position)
       t.position.copyFrom(t.parent.toLocal(worldPos))
       t.scale.x = d.scale.x * gc.scale.x
@@ -2111,10 +2168,10 @@ function attachDomHandlers() {
   function handleFigureGroupPointerMove(e: PointerEvent) {
     if (!rootContainer) return
 
-    const id = store.selectedId
+    const id = getActiveTransformId()
     if (!id || !isFigureGroupId(id)) return
     const groupContainer = groupContainers.get(id)
-    if (!groupContainer) return
+    if (!groupContainer || groupContainer.destroyed) return
 
     if (transformMode.value === 'r') {
       updateRotationFromPointer(groupStartScreenMP, e)
@@ -2127,7 +2184,9 @@ function attachDomHandlers() {
         const p = toScreen(e.clientX, e.clientY)
         const dx = p.x - groupStartScreenMP.x
         const dy = p.y - groupStartScreenMP.y
-        startDist = Math.sqrt(dx * dx + dy * dy) || 1
+        const dist = Math.sqrt(dx * dx + dy * dy)
+        if (dist < 1e-6) return
+        startDist = dist
       }
       baseInitialized = true
     }
@@ -2378,6 +2437,20 @@ function attachDomHandlers() {
       return
     }
 
+    // 注视模式下：支持 L/Escape 取消、Enter/Space 确认，屏蔽 G/S/R 与 X/Y
+    if (transformMode.value === 'l') {
+      if (key === 'l' || e.key === 'Escape') {
+        cancelTransform()
+        e.preventDefault()
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        endTransform()
+        e.preventDefault()
+      } else if (key === 'x' || key === 'y' || key === 'g' || key === 's' || key === 'r') {
+        e.preventDefault()
+      }
+      return
+    }
+
     // g / s / r / l 进入变换模式（l = 注视）
     if (key === 'g' || key === 's' || key === 'r' || key === 'l') {
       if (!store.selectedId) return
@@ -2395,17 +2468,14 @@ function attachDomHandlers() {
       return
     }
 
-    // 注视模式下：屏蔽轴锁定 / 其它模式切换（l 键已在上面处理）
-    if (transformMode.value === 'l') {
-      if (key === 'x' || key === 'y' || key === 'g' || key === 's' || key === 'r') {
-        e.preventDefault()
-      }
-      return
-    }
-
     // 变换中：x / y 锁定轴，并把未锁轴回滚到起点
     if (isTransforming.value && isAxisKey) {
-      if (store.selectedId === SpecialId.Camera && transformMode.value === 's') {
+      if (transformMode.value === 'r') {
+        e.preventDefault()
+        return
+      }
+      const activeId = getActiveTransformId()
+      if (activeId === SpecialId.Camera && transformMode.value === 's') {
         e.preventDefault()
         return
       }
@@ -2416,27 +2486,26 @@ function attachDomHandlers() {
         updateMoveAlt(e)
         return
       }
-      if (isCurrentFigureGroup()) {
+      if (isCurrentFigureGroup(activeId)) {
         // 立绘组模式：把 groupContainer 的"未锁定轴"回滚到起点
-        const gid = store.selectedId
-        if (gid && isFigureGroupId(gid)) {
-          const gc = groupContainers.get(gid)
-          if (gc) {
-            // 回滚后强制让 PIXI 重新计算 child 的世界矩阵，方便后续 mouse move 继续作用
-            if (transformMode.value === 's') {
+        if (activeId && isFigureGroupId(activeId)) {
+          const gc = groupContainers.get(activeId)
+          if (gc && !gc.destroyed && transformMode.value === 's') {
+            if (axisLock.value === 'x') gc.scale.y = groupStartScaleY
+            else if (axisLock.value === 'y') gc.scale.x = groupStartScaleX
+            else {
               gc.scale.x = groupStartScaleX
               gc.scale.y = groupStartScaleY
-            } else if (transformMode.value === 'r') {
-              gc.rotation = groupStartRotation
             }
-            if (stageMain) stageMain.updateTransform()
-            updateTransformVisual()
+            syncDummyToTarget(gc)
+            emitter.emit(StageEvents.TransformChange, activeId)
+            refreshTransformHint()
           }
         }
         return
       }
-      const target = getTransformTarget()
-      if (target) {
+      const target = getTransformTarget(activeId)
+      if (target && !target.destroyed) {
         if (transformMode.value === 's') {
           if (axisLock.value === 'x') target.scale.y = startScaleY
           else if (axisLock.value === 'y') target.scale.x = startScaleX
@@ -2446,7 +2515,8 @@ function attachDomHandlers() {
           }
         }
       }
-      updateTransformVisual()
+      emitter.emit(StageEvents.TransformChange, activeId)
+      refreshTransformHint()
       return
     }
 

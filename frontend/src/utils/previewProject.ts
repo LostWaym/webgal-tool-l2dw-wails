@@ -2,7 +2,7 @@ import { ReadTextFile, PickPreviewProjectFile, SavePreviewProjectFileDialog, Mis
 import { choosePath } from './fileDialog'
 import { pathCombine, pathDirname, pathRelative } from '../path_utils'
 import { buildInMemoryWmdlConfig, buildModelItem, deepClone as copy, buildWmdlConfig, resolveWmdlModelPath, wmdlModelReferences } from './wmdlUtils'
-import { createDefaultTransformState, useModelStore } from '../stores/previewStore'
+import { createDefaultTransformState, DEFAULT_BLINK_STATE, DEFAULT_FILTER_STATE, DEFAULT_FOCUS_STATE, useModelStore } from '../stores/previewStore'
 import { previewRuntime } from './runtimeRegistry'
 import { SpecialId } from '../live2d/specialIds'
 import { isPreviewGuide, mergePreviewGuides, type PreviewGuide } from './previewGuides'
@@ -68,12 +68,96 @@ export function serializePreviewProject(store: Store, path: string): string {
   return JSON.stringify(project, null, 2)
 }
 
+export function normalizeFilterState(raw?: Partial<FilterState>): FilterState {
+  const merged: FilterState = { ...DEFAULT_FILTER_STATE }
+  if (!recordValue(raw)) return merged
+  for (const key of Object.keys(DEFAULT_FILTER_STATE) as Array<keyof FilterState>) {
+    const value = raw![key]
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      merged[key] = value
+    }
+  }
+  return merged
+}
+
+export function normalizeFocusState(raw?: Partial<FocusState>): FocusState {
+  return {
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : DEFAULT_FOCUS_STATE.enabled,
+    x: typeof raw?.x === 'number' && Number.isFinite(raw.x) ? raw.x : DEFAULT_FOCUS_STATE.x,
+    y: typeof raw?.y === 'number' && Number.isFinite(raw.y) ? raw.y : DEFAULT_FOCUS_STATE.y,
+    instant: typeof raw?.instant === 'boolean' ? raw.instant : DEFAULT_FOCUS_STATE.instant,
+  }
+}
+
+export function normalizeBlinkState(raw?: Partial<BlinkState>): BlinkState {
+  return {
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : DEFAULT_BLINK_STATE.enabled,
+    blinkInterval: typeof raw?.blinkInterval === 'number' && Number.isFinite(raw.blinkInterval) ? raw.blinkInterval : DEFAULT_BLINK_STATE.blinkInterval,
+    blinkIntervalRandom: typeof raw?.blinkIntervalRandom === 'number' && Number.isFinite(raw.blinkIntervalRandom) ? raw.blinkIntervalRandom : DEFAULT_BLINK_STATE.blinkIntervalRandom,
+    closingDuration: typeof raw?.closingDuration === 'number' && Number.isFinite(raw.closingDuration) ? raw.closingDuration : DEFAULT_BLINK_STATE.closingDuration,
+    closedDuration: typeof raw?.closedDuration === 'number' && Number.isFinite(raw.closedDuration) ? raw.closedDuration : DEFAULT_BLINK_STATE.closedDuration,
+    openingDuration: typeof raw?.openingDuration === 'number' && Number.isFinite(raw.openingDuration) ? raw.openingDuration : DEFAULT_BLINK_STATE.openingDuration,
+  }
+}
+
+const ASSET_FILE_EXT_RE = /\.(moc3?|png|jpe?g|webp|json|mtn|wav|mp3|ogg)$/i
+
+export function collectDescriptorAssetPaths(data: any, descriptorPath: string): string[] {
+  if (!recordValue(data)) return []
+  const dir = pathDirname(descriptorPath)
+  const result = new Set<string>()
+  const addPath = (value: unknown) => {
+    if (typeof value === 'string' && ASSET_FILE_EXT_RE.test(value)) {
+      result.add(absolute(dir, value))
+    }
+  }
+  const addPathList = (value: unknown) => {
+    if (Array.isArray(value)) value.forEach(addPath)
+    else addPath(value)
+  }
+  const addFileEntries = (entries: unknown) => {
+    if (!Array.isArray(entries)) return
+    for (const item of entries) {
+      if (typeof item === 'string') addPath(item)
+      else if (recordValue(item)) {
+        addPath(item.File ?? item.file)
+        addPath(item.Sound ?? item.sound)
+      }
+    }
+  }
+
+  const refs = recordValue(data.FileReferences) ? data.FileReferences : data
+  addPath(refs.Moc ?? refs.model)
+  addPathList(refs.Textures ?? refs.textures)
+  addPath(refs.Physics ?? refs.physics)
+  addPath(refs.Pose ?? refs.pose)
+  addPath(refs.UserData ?? refs.userData)
+  addPath(refs.DisplayInfo ?? refs.displayInfo)
+  addFileEntries(refs.Expressions ?? refs.expressions)
+
+  const motions = refs.Motions ?? refs.motions
+  if (recordValue(motions)) {
+    for (const group of Object.values(motions)) {
+      addFileEntries(group)
+    }
+  }
+  return [...result]
+}
+
 function validate(raw: any): asserts raw is PreviewProject {
   const transform = (v: any) => v && [v.x, v.y, v.rotation, v.scale?.x, v.scale?.y].every(Number.isFinite)
   const record = (v: any) => v && typeof v === 'object' && !Array.isArray(v)
   const numericRecord = (v: any) => record(v) && Object.values(v).every(Number.isFinite)
+  const focusRecord = (v: any) => record(v) &&
+    (v.enabled === undefined || typeof v.enabled === 'boolean') &&
+    (v.instant === undefined || typeof v.instant === 'boolean') &&
+    (v.x === undefined || Number.isFinite(v.x)) &&
+    (v.y === undefined || Number.isFinite(v.y))
+  const blinkRecord = (v: any) => record(v) &&
+    (v.enabled === undefined || typeof v.enabled === 'boolean') &&
+    [v.blinkInterval, v.blinkIntervalRandom, v.closingDuration, v.closedDuration, v.openingDuration].every(n => n === undefined || Number.isFinite(n))
   if (!record(raw) || raw.format !== 'w2proj' || raw.version !== 1 || !Array.isArray(raw.models) || !Array.isArray(raw.figureGroups) || !Array.isArray(raw.snapshots) || !record(raw.background) || !record(raw.stage) || !record(raw.imageTemplates) || !record(raw.filters) || !record(raw.focus) || !record(raw.blink)) throw new Error('项目格式无效或版本不受支持')
-  if (!transform(raw.background.state) || !transform(raw.stage.state) || !numericRecord(raw.background.filter) || !numericRecord(raw.stage.filter) || (raw.background.path !== null && typeof raw.background.path !== 'string') || [raw.background.template, raw.background.transformTemplate, raw.stage.transformTemplate, raw.imageTemplates.figure, raw.imageTemplates.transform].some(v => typeof v !== 'string') || Object.values(raw.filters).some(v => !numericRecord(v))) throw new Error('项目场景数据无效')
+  if (!transform(raw.background.state) || !transform(raw.stage.state) || !numericRecord(raw.background.filter) || !numericRecord(raw.stage.filter) || (raw.background.path !== null && typeof raw.background.path !== 'string') || [raw.background.template, raw.background.transformTemplate, raw.stage.transformTemplate, raw.imageTemplates.figure, raw.imageTemplates.transform].some(v => typeof v !== 'string') || Object.values(raw.filters).some(v => !numericRecord(v)) || Object.values(raw.focus).some(v => !focusRecord(v)) || Object.values(raw.blink).some(v => !blinkRecord(v))) throw new Error('项目场景数据无效')
   if (raw.camera !== undefined && (!transform(raw.camera) || raw.camera.scale.x <= 0 || raw.camera.scale.x !== raw.camera.scale.y)) throw new Error('项目镜头数据无效')
   if (raw.guides !== undefined && (!Array.isArray(raw.guides) || !raw.guides.every(isPreviewGuide))) throw new Error('项目游标数据无效')
   const ids = new Set<string>()
@@ -155,13 +239,9 @@ export async function choosePreviewProject(): Promise<SelectedPreviewProject | n
       checkedDescriptors.add(descriptor)
       try {
         const data = await readJson(descriptor)
-        const refs = data.FileReferences ?? { model: data.model, textures: data.textures, physics: data.physics, pose: data.pose, motions: data.motions, expressions: data.expressions }
-        const collect = (value: any) => {
-          if (typeof value === 'string' && /\.(moc3?|png|jpe?g|webp|json|mtn|wav|mp3|ogg)$/i.test(value)) paths.add(absolute(pathDirname(descriptor), value))
-          else if (Array.isArray(value)) value.forEach(collect)
-          else if (recordValue(value)) Object.values(value).forEach(collect)
+        for (const assetPath of collectDescriptorAssetPaths(data, descriptor)) {
+          paths.add(assetPath)
         }
-        collect(refs)
       } catch { /* Missing or invalid descriptors are reported when loading. */ }
     }
   }
@@ -199,7 +279,9 @@ export async function applyPreviewProject(store: Store, project: PreviewProject,
   const cameraFrameVisible = store.cameraFrameVisible
   store.$reset()
   store.cameraFrameVisible = cameraFrameVisible
-  store.$patch({ models, figureGroups: copy(project.figureGroups).map(g => ({ ...g, applyCameraToStageCopy: g.applyCameraToStageCopy ?? false })), backgroundUrl: project.background.path ? absolute(base, project.background.path) : null, bgState: copy(project.background.state), bgFilterState: copy(project.background.filter), bgTemplate: project.background.template, bgTransformTemplate: project.background.transformTemplate, stageState: copy(project.stage.state), stageFilterState: copy(project.stage.filter), stageTransformTemplate: project.stage.transformTemplate, transformSnapshots: copy(project.snapshots), imageFigureTemplate: project.imageTemplates.figure, imageTransformTemplate: project.imageTemplates.transform, figureFilterStates: copy(project.filters), figureFocusStates: copy(project.focus), figureBlinkStates: copy(project.blink) })
+  const normalizeRecord = <T>(entries: Record<string, Partial<T>>, fn: (v?: Partial<T>) => T): Record<string, T> =>
+    Object.fromEntries(Object.entries(entries).map(([id, value]) => [id, fn(value)]))
+  store.$patch({ models, figureGroups: copy(project.figureGroups).map(g => ({ ...g, applyCameraToStageCopy: g.applyCameraToStageCopy ?? false })), backgroundUrl: project.background.path ? absolute(base, project.background.path) : null, bgState: copy(project.background.state), bgFilterState: normalizeFilterState(project.background.filter), bgTemplate: project.background.template, bgTransformTemplate: project.background.transformTemplate, stageState: copy(project.stage.state), stageFilterState: normalizeFilterState(project.stage.filter), stageTransformTemplate: project.stage.transformTemplate, transformSnapshots: copy(project.snapshots), imageFigureTemplate: project.imageTemplates.figure, imageTransformTemplate: project.imageTemplates.transform, figureFilterStates: normalizeRecord(project.filters, normalizeFilterState), figureFocusStates: normalizeRecord(project.focus, normalizeFocusState), figureBlinkStates: normalizeRecord(project.blink, normalizeBlinkState) })
   store.cameraState = project.camera ? copy(project.camera) : createDefaultTransformState()
   store.guides = mergePreviewGuides([], copy(project.guides ?? []))
   const camera = previewRuntime.specialContainers.get(SpecialId.Camera)

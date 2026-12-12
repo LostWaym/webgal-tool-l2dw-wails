@@ -9,7 +9,7 @@ import (
 )
 
 func (a *App) SavePreviewProjectFile(path, content string) error {
-	return writePreviewProject(path, strings.NewReader(content), replacePreviewProject)
+	return writePreviewProject(path, strings.NewReader(content), replaceFile)
 }
 
 func writePreviewProject(path string, content io.Reader, replace func(string, string) error) (err error) {

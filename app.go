@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,28 +84,79 @@ func NewApp() *App {
 }
 
 // loadConfig reads the persisted config from disk.
-func (a *App) loadConfig() AppConfig {
+// A missing file returns an empty config with nil error; I/O or JSON parse
+// errors are returned so callers do not overwrite disk preferences.
+func (a *App) loadConfig() (AppConfig, error) {
 	data, err := os.ReadFile(a.configPath)
 	if err != nil {
-		return AppConfig{}
+		if errors.Is(err, os.ErrNotExist) {
+			return AppConfig{}, nil
+		}
+		return AppConfig{}, err
 	}
 	var cfg AppConfig
 	if err := json.Unmarshal(data, &cfg); err != nil {
+		return AppConfig{}, err
+	}
+	return cfg, nil
+}
+
+func (a *App) readConfigOrEmpty() AppConfig {
+	cfg, err := a.loadConfig()
+	if err != nil {
 		return AppConfig{}
 	}
 	return cfg
 }
 
-// saveConfig persists the config to disk.
-func (a *App) saveConfig(cfg AppConfig) error {
+// updateConfig atomically loads, mutates, and persists the config under a.mu.
+// If loadConfig fails, it aborts without overwriting the existing file.
+func (a *App) updateConfig(mutate func(*AppConfig)) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	cfg, err := a.loadConfig()
+	if err != nil {
+		return err
+	}
+	mutate(&cfg)
+	return a.saveConfig(cfg)
+}
+
+// saveConfig persists the config to disk atomically via temp file + replace.
+func (a *App) saveConfig(cfg AppConfig) (err error) {
 	data, err := json.Marshal(cfg)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(a.configPath), 0755); err != nil {
+	dir := filepath.Dir(a.configPath)
+	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	return os.WriteFile(a.configPath, data, 0644)
+	temp, err := os.CreateTemp(dir, ".config-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := temp.Name()
+	defer func() {
+		if temp != nil {
+			err = errors.Join(err, temp.Close())
+		}
+		if err != nil {
+			err = errors.Join(err, os.Remove(name))
+		}
+	}()
+	if _, err := temp.Write(data); err != nil {
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		return err
+	}
+	err = temp.Close()
+	temp = nil
+	if err != nil {
+		return err
+	}
+	return replaceFile(name, a.configPath)
 }
 
 // startup is called when the app starts. The context is saved so we can
@@ -112,7 +164,10 @@ func (a *App) saveConfig(cfg AppConfig) error {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.watchAppearance(ctx)
-	cfg := a.loadConfig()
+	cfg, err := a.loadConfig()
+	if err != nil {
+		log.Printf("load config failed on startup: %v", err)
+	}
 	if cfg.LastDirs == nil {
 		cfg.LastDirs = map[string]string{}
 	}
@@ -143,7 +198,7 @@ func (a *App) ConfirmPreviewClose() {
 func (a *App) GetNextArgMode() string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.loadConfig().NextArgMode
+	return a.readConfigOrEmpty().NextArgMode
 }
 
 // SetNextArgMode saves the preview instruction post-processing mode.
@@ -151,146 +206,128 @@ func (a *App) SetNextArgMode(mode string) error {
 	if mode != "none" && mode != "all" && mode != "allButLast" {
 		return fmt.Errorf("invalid next argument mode: %s", mode)
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	cfg := a.loadConfig()
-	cfg.NextArgMode = mode
-	return a.saveConfig(cfg)
+	return a.updateConfig(func(cfg *AppConfig) {
+		cfg.NextArgMode = mode
+	})
 }
 
 // GetLegacyExpressionBlendMode returns the saved Cubism 2 expression mode.
 func (a *App) GetLegacyExpressionBlendMode() bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.loadConfig().LegacyExpressionBlendMode
+	return a.readConfigOrEmpty().LegacyExpressionBlendMode
 }
 
 // SetLegacyExpressionBlendMode saves the Cubism 2 expression mode.
 func (a *App) SetLegacyExpressionBlendMode(enabled bool) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	cfg := a.loadConfig()
-	cfg.LegacyExpressionBlendMode = enabled
-	return a.saveConfig(cfg)
+	return a.updateConfig(func(cfg *AppConfig) {
+		cfg.LegacyExpressionBlendMode = enabled
+	})
 }
 
 func (a *App) GetMotionExpressionFolderSettings() *MotionExpressionFolderSettings {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.loadConfig().MotionExpressionFolders
+	return a.readConfigOrEmpty().MotionExpressionFolders
 }
 
 func (a *App) SetMotionExpressionFolderSettings(enabled bool, separator string) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	cfg := a.loadConfig()
-	cfg.MotionExpressionFolders = &MotionExpressionFolderSettings{Enabled: enabled, Separator: separator}
-	return a.saveConfig(cfg)
+	return a.updateConfig(func(cfg *AppConfig) {
+		cfg.MotionExpressionFolders = &MotionExpressionFolderSettings{Enabled: enabled, Separator: separator}
+	})
 }
 
 func (a *App) GetPreviewFrameRateLimit() *int {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.loadConfig().PreviewFrameRateLimit
+	return a.readConfigOrEmpty().PreviewFrameRateLimit
 }
 
 func (a *App) SetPreviewFrameRateLimit(limit int) error {
 	if limit < 0 {
 		return fmt.Errorf("invalid preview frame rate limit: %d", limit)
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	cfg := a.loadConfig()
-	cfg.PreviewFrameRateLimit = &limit
-	return a.saveConfig(cfg)
+	return a.updateConfig(func(cfg *AppConfig) {
+		cfg.PreviewFrameRateLimit = &limit
+	})
 }
 
 func (a *App) GetPreviewRotationSnap() *float64 {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.loadConfig().PreviewRotationSnap
+	return a.readConfigOrEmpty().PreviewRotationSnap
 }
 
 func (a *App) SetPreviewRotationSnap(interval float64) error {
 	if math.IsNaN(interval) || math.IsInf(interval, 0) || interval < 0.01 {
 		return fmt.Errorf("invalid preview rotation snap interval: %v", interval)
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	cfg := a.loadConfig()
-	cfg.PreviewRotationSnap = &interval
-	return a.saveConfig(cfg)
+	return a.updateConfig(func(cfg *AppConfig) {
+		cfg.PreviewRotationSnap = &interval
+	})
 }
 
 func (a *App) GetPreviewGuidesVisible() bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.loadConfig().PreviewGuidesVisible
+	return a.readConfigOrEmpty().PreviewGuidesVisible
 }
 
 func (a *App) GetPreviewAutoHideLeftPanel() bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.loadConfig().PreviewAutoHideLeftPanel
+	return a.readConfigOrEmpty().PreviewAutoHideLeftPanel
 }
 
 func (a *App) SetPreviewAutoHideLeftPanel(enabled bool) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	cfg := a.loadConfig()
-	cfg.PreviewAutoHideLeftPanel = enabled
-	return a.saveConfig(cfg)
+	return a.updateConfig(func(cfg *AppConfig) {
+		cfg.PreviewAutoHideLeftPanel = enabled
+	})
 }
 
 func (a *App) GetPreviewAutoHideRightPanel() bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.loadConfig().PreviewAutoHideRightPanel
+	return a.readConfigOrEmpty().PreviewAutoHideRightPanel
 }
 
 func (a *App) SetPreviewAutoHideRightPanel(enabled bool) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	cfg := a.loadConfig()
-	cfg.PreviewAutoHideRightPanel = enabled
-	return a.saveConfig(cfg)
+	return a.updateConfig(func(cfg *AppConfig) {
+		cfg.PreviewAutoHideRightPanel = enabled
+	})
 }
 
 func (a *App) SetPreviewGuidesVisible(visible bool) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	cfg := a.loadConfig()
-	cfg.PreviewGuidesVisible = visible
-	return a.saveConfig(cfg)
+	return a.updateConfig(func(cfg *AppConfig) {
+		cfg.PreviewGuidesVisible = visible
+	})
 }
 
 func (a *App) GetPreviewGuideOverflow() *float64 {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.loadConfig().PreviewGuideOverflow
+	return a.readConfigOrEmpty().PreviewGuideOverflow
 }
 
 func (a *App) SetPreviewGuideOverflow(length float64) error {
 	if math.IsNaN(length) || math.IsInf(length, 0) || length < 0 {
 		return fmt.Errorf("invalid preview guide overflow: %v", length)
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	cfg := a.loadConfig()
-	cfg.PreviewGuideOverflow = &length
-	return a.saveConfig(cfg)
+	return a.updateConfig(func(cfg *AppConfig) {
+		cfg.PreviewGuideOverflow = &length
+	})
 }
 
 func (a *App) GetPreviewFocusBoxOffsetY() *float64 {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.loadConfig().PreviewFocusBoxOffsetY
+	return a.readConfigOrEmpty().PreviewFocusBoxOffsetY
 }
 
 func (a *App) GetPreviewViewportSettings() *PreviewViewportSettings {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.loadConfig().PreviewViewport
+	return a.readConfigOrEmpty().PreviewViewport
 }
 
 func (a *App) SetPreviewViewportSettings(settings PreviewViewportSettings) error {
@@ -300,38 +337,40 @@ func (a *App) SetPreviewViewportSettings(settings PreviewViewportSettings) error
 			return fmt.Errorf("invalid preview viewport settings")
 		}
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	cfg := a.loadConfig()
-	cfg.PreviewViewport = &settings
-	return a.saveConfig(cfg)
+	return a.updateConfig(func(cfg *AppConfig) {
+		cfg.PreviewViewport = &settings
+	})
 }
 
 func (a *App) SetPreviewFocusBoxOffsetY(offset float64) error {
 	if math.IsNaN(offset) || math.IsInf(offset, 0) {
 		return fmt.Errorf("invalid focus box offset: %v", offset)
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	cfg := a.loadConfig()
-	cfg.PreviewFocusBoxOffsetY = &offset
-	return a.saveConfig(cfg)
+	return a.updateConfig(func(cfg *AppConfig) {
+		cfg.PreviewFocusBoxOffsetY = &offset
+	})
+}
+
+// resolveAppMode determines the window mode with canonical priority:
+// editor > actor > motion > main.
+func resolveAppMode(editor, actor, motion bool) string {
+	if editor {
+		return "editor"
+	}
+	if actor {
+		return "actor"
+	}
+	if motion {
+		return "motion"
+	}
+	return "main"
 }
 
 // AppMode 暴露当前进程的窗口模式给前端，main.ts 据此决定挂载 App 还是 ModelEditApp。
 // 返回 "editor" 表示编辑器模式，"actor" 表示表情编辑器模式，"motion" 表示动作编辑器模式，
 // "main" 表示主窗口模式。
 func (a *App) AppMode() string {
-	if actorFlag {
-		return "actor"
-	}
-	if editorFlag {
-		return "editor"
-	}
-	if motionFlag {
-		return "motion"
-	}
-	return "main"
+	return resolveAppMode(editorFlag, actorFlag, motionFlag)
 }
 
 // EditorWmdlPath 返回启动时通过 --wmdl 参数传入的 wmdl 文件绝对路径；编辑器进程使用，
@@ -354,27 +393,25 @@ func (a *App) MotionWmdlPath() string {
 
 // EnsureDirAndOpenInExplorer 确保 dir 存在（不存在则创建），然后用资源管理器打开它。
 // 仅支持 Windows（explorer.exe）。dir 为空直接报错。
-// 与 OpenEditor/OpenActorEditor 一样只用 cmd.Start() 不 Wait，避免阻塞 Wails 主线程。
 func (a *App) EnsureDirAndOpenInExplorer(dir string) error {
 	if dir == "" {
 		return fmt.Errorf("EnsureDirAndOpenInExplorer: dir is empty")
 	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	cleanDir := filepath.Clean(dir)
+	if err := os.MkdirAll(cleanDir, 0755); err != nil {
 		return err
 	}
-	cmd := exec.Command("explorer.exe", dir)
+	cmd := exec.Command("explorer.exe", cleanDir)
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
-	return cmd.Start()
+	return startDetached(cmd)
 }
 
 // OpenEditor 异步 spawn 一个新的 L2DW 进程（带 --editor 参数），新进程会打开
 // 独立的"模型编辑器"窗口。子进程在 main.go 启动时识别该 flag 后进入编辑器模式。
 //
 // wmdlPath 非空时附带 --wmdl 参数传递到子进程；子进程启动后会自动加载该 wmdl 文件。
-// 这里只 Start() 不 Wait()，避免阻塞主窗口的 UI 线程；新进程退出由 OS 回收。
-// 不传 Stdin/Stdout/Stderr，避免子进程意外继承/阻塞主进程的 console。
 func (a *App) OpenEditor(wmdlPath string) error {
 	return startEditor("--editor", "--wmdl", wmdlPath)
 }
@@ -383,8 +420,6 @@ func (a *App) OpenEditor(wmdlPath string) error {
 // 独立的"表情编辑器"窗口。子进程在 main.go 启动时识别该 flag 后进入表情编辑器模式。
 //
 // wmdlPath 非空时附带 --actor-wmdl 参数传递到子进程；子进程启动后会自动加载该 wmdl 文件。
-// 这里只 Start() 不 Wait()，避免阻塞主窗口的 UI 线程；新进程退出由 OS 回收。
-// 不传 Stdin/Stdout/Stderr，避免子进程意外继承/阻塞主进程的 console。
 func (a *App) OpenActorEditor(wmdlPath string) error {
 	return startEditor("--actor", "--actor-wmdl", wmdlPath)
 }
@@ -393,10 +428,17 @@ func (a *App) OpenActorEditor(wmdlPath string) error {
 // 独立的"动作编辑器"窗口。子进程在 main.go 启动时识别该 flag 后进入动作编辑器模式。
 //
 // wmdlPath 非空时附带 --motion-wmdl 参数传递到子进程；子进程启动后会自动加载该 wmdl 文件。
-// 这里只 Start() 不 Wait()，避免阻塞主窗口的 UI 线程；新进程退出由 OS 回收。
-// 不传 Stdin/Stdout/Stderr，避免子进程意外继承/阻塞主进程的 console。
 func (a *App) OpenMotionEditor(wmdlPath string) error {
 	return startEditor("--motion", "--motion-wmdl", wmdlPath)
+}
+
+// startDetached starts cmd without blocking and reaps it asynchronously.
+func startDetached(cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 func startEditor(mode, pathFlag, wmdlPath string) error {
@@ -408,7 +450,18 @@ func startEditor(mode, pathFlag, wmdlPath string) error {
 	if wmdlPath != "" {
 		args = append(args, pathFlag, wmdlPath)
 	}
-	return exec.Command(self, args...).Start()
+	return startDetached(exec.Command(self, args...))
+}
+
+// existingDir returns dir if it exists on disk and is a directory, otherwise "".
+func existingDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+		return dir
+	}
+	return ""
 }
 
 type pickerKind int
@@ -418,6 +471,35 @@ const (
 	pickerDir
 	pickerFiles
 )
+
+func pickerCacheDir(selected string, kind pickerKind) string {
+	if kind == pickerDir {
+		return selected
+	}
+	return filepath.Dir(selected)
+}
+
+func (a *App) cachePickerDir(slot, selected string, kind pickerKind) {
+	dir := pickerCacheDir(selected, kind)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.lastDirs == nil {
+		a.lastDirs = map[string]string{}
+	}
+	a.lastDirs[slot] = dir
+	cfg, err := a.loadConfig()
+	if err != nil {
+		log.Printf("skip persisting picker dir %q: load config failed: %v", slot, err)
+		return
+	}
+	if cfg.LastDirs == nil {
+		cfg.LastDirs = map[string]string{}
+	}
+	cfg.LastDirs[slot] = dir
+	if err := a.saveConfig(cfg); err != nil {
+		log.Printf("persist picker dir %q failed: %v", slot, err)
+	}
+}
 
 // runPicker opens a native file or directory dialog with the given options.
 // On a successful non-empty selection it caches the chosen directory in
@@ -436,12 +518,12 @@ func (a *App) runPickers(opts runtime.OpenDialogOptions, slot string, kind picke
 	a.mu.RUnlock()
 
 	if defaultDir != "" {
-		if fi, err := os.Stat(defaultDir); err != nil || !fi.IsDir() {
-			if exe, err := os.Executable(); err == nil {
-				defaultDir = filepath.Dir(exe)
-			} else {
-				defaultDir = ""
-			}
+		if resolved := existingDir(defaultDir); resolved != "" {
+			defaultDir = resolved
+		} else if exe, err := os.Executable(); err == nil {
+			defaultDir = filepath.Dir(exe)
+		} else {
+			defaultDir = ""
 		}
 	}
 	opts.DefaultDirectory = defaultDir
@@ -467,16 +549,7 @@ func (a *App) runPickers(opts runtime.OpenDialogOptions, slot string, kind picke
 		return paths, err
 	}
 
-	dir := filepath.Dir(paths[0])
-	a.mu.Lock()
-	a.lastDirs[slot] = dir
-	cfg := a.loadConfig()
-	if cfg.LastDirs == nil {
-		cfg.LastDirs = map[string]string{}
-	}
-	cfg.LastDirs[slot] = dir
-	a.saveConfig(cfg)
-	a.mu.Unlock()
+	a.cachePickerDir(slot, paths[0], kind)
 	return paths, nil
 }
 
@@ -717,9 +790,8 @@ func matchExt(lower, name string, exts []string) (bool, string) {
 // It serves an arbitrary file whose absolute path is embedded in the
 // request URL. Used by the asset handler for the /abs_files/<abs-path> route.
 //
-// The frontend is expected to URL-encode the absolute path before placing it
-// in the URL; we decode it here with url.PathUnescape so that paths containing
-// spaces or non-ASCII characters (e.g. Chinese) survive the round-trip.
+// r.URL.Path is already URL-decoded once by net/http; do not unescape it a
+// second time so paths containing literal '%' characters are preserved.
 //
 // No whitelist / sandbox check is performed: the frontend is trusted to ask
 // for whatever file it needs.
@@ -735,19 +807,13 @@ func (a *App) serveFile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	encoded := strings.TrimPrefix(raw, prefix)
-	if encoded == "" {
+	filePath := strings.TrimPrefix(raw, prefix)
+	if filePath == "" {
 		http.Error(w, "missing path", http.StatusBadRequest)
 		return
 	}
 
-	decoded, err := url.PathUnescape(encoded)
-	if err != nil {
-		http.Error(w, "bad path", http.StatusBadRequest)
-		return
-	}
-
-	http.ServeFile(w, r, decoded)
+	http.ServeFile(w, r, filePath)
 }
 
 // PickWmdlFile opens a native file dialog for choosing a .wmdl file.
@@ -814,15 +880,14 @@ func (a *App) SaveWmdlFileDialog() (string, error) {
 	return a.SaveWmdlFileDialogWithPath("")
 }
 
-// SaveWmdlFileDialogWithPath keeps Save As near the current document.
-func (a *App) SaveWmdlFileDialogWithPath(currentPath string) (string, error) {
+func saveWmdlDialogOptions(currentPath string) runtime.SaveDialogOptions {
 	filename := "untitled.wmdl"
 	directory := ""
 	if currentPath != "" {
-		directory = filepath.Dir(currentPath)
+		directory = existingDir(filepath.Dir(currentPath))
 		filename = strings.TrimSuffix(filepath.Base(currentPath), filepath.Ext(currentPath)) + ".wmdl"
 	}
-	return runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+	return runtime.SaveDialogOptions{
 		Title:                "Save WMDL File",
 		DefaultDirectory:     directory,
 		DefaultFilename:      filename,
@@ -830,7 +895,12 @@ func (a *App) SaveWmdlFileDialogWithPath(currentPath string) (string, error) {
 		Filters: []runtime.FileFilter{
 			{DisplayName: "WMDL File", Pattern: "*.wmdl"},
 		},
-	})
+	}
+}
+
+// SaveWmdlFileDialogWithPath keeps Save As near the current document.
+func (a *App) SaveWmdlFileDialogWithPath(currentPath string) (string, error) {
+	return runtime.SaveFileDialog(a.ctx, saveWmdlDialogOptions(currentPath))
 }
 
 // PickTransformSnapshotFile opens a native file dialog for choosing a
@@ -894,10 +964,7 @@ func (a *App) SaveModelJsonFile(path string, content string) error {
 	return os.WriteFile(path, []byte(content), 0644)
 }
 
-// SaveLanimFileDialog opens a native save dialog for selecting the destination
-// of a motion editor animation file (.lanim.json). If `currentPath` is
-// provided, its directory and filename are used as defaults.
-func (a *App) SaveLanimFileDialog(currentPath string) (string, error) {
+func saveLanimDialogOptions(currentPath string) runtime.SaveDialogOptions {
 	opts := runtime.SaveDialogOptions{
 		Title:                "保存动画文件",
 		DefaultFilename:      "untitled.lanim.json",
@@ -907,14 +974,19 @@ func (a *App) SaveLanimFileDialog(currentPath string) (string, error) {
 		},
 	}
 	if currentPath != "" {
-		if dir := filepath.Dir(currentPath); dir != "" {
-			opts.DefaultDirectory = dir
-		}
+		opts.DefaultDirectory = existingDir(filepath.Dir(currentPath))
 		if base := filepath.Base(currentPath); base != "" {
 			opts.DefaultFilename = base
 		}
 	}
-	return runtime.SaveFileDialog(a.ctx, opts)
+	return opts
+}
+
+// SaveLanimFileDialog opens a native save dialog for selecting the destination
+// of a motion editor animation file (.lanim.json). If `currentPath` is
+// provided, its directory and filename are used as defaults.
+func (a *App) SaveLanimFileDialog(currentPath string) (string, error) {
+	return runtime.SaveFileDialog(a.ctx, saveLanimDialogOptions(currentPath))
 }
 
 // SaveMotionExportFileDialog opens a native save dialog for exporting motion
@@ -935,11 +1007,7 @@ func (a *App) SaveMotionExportFileDialog(defaultName string) (string, error) {
 	return runtime.SaveFileDialog(a.ctx, opts)
 }
 
-// SaveModelJsonFileDialog opens a native save dialog for selecting the
-// destination of a model descriptor json file. The file filter is intentionally
-// permissive (model.json / model3.json) so users can choose either format. If
-// `currentPath` is provided, its directory is used as the default.
-func (a *App) SaveModelJsonFileDialog(currentPath string) (string, error) {
+func saveModelJsonDialogOptions(currentPath string) runtime.SaveDialogOptions {
 	opts := runtime.SaveDialogOptions{
 		Title:                "Save Model Descriptor JSON",
 		DefaultFilename:      "model.json",
@@ -949,14 +1017,20 @@ func (a *App) SaveModelJsonFileDialog(currentPath string) (string, error) {
 		},
 	}
 	if currentPath != "" {
-		if dir := filepath.Dir(currentPath); dir != "" {
-			opts.DefaultDirectory = dir
-		}
+		opts.DefaultDirectory = existingDir(filepath.Dir(currentPath))
 		if base := filepath.Base(currentPath); base != "" {
 			opts.DefaultFilename = base
 		}
 	}
-	return runtime.SaveFileDialog(a.ctx, opts)
+	return opts
+}
+
+// SaveModelJsonFileDialog opens a native save dialog for selecting the
+// destination of a model descriptor json file. The file filter is intentionally
+// permissive (model.json / model3.json) so users can choose either format. If
+// `currentPath` is provided, its directory is used as the default.
+func (a *App) SaveModelJsonFileDialog(currentPath string) (string, error) {
+	return runtime.SaveFileDialog(a.ctx, saveModelJsonDialogOptions(currentPath))
 }
 
 // presetDir 返回预设目录的绝对路径。优先使用环境变量 L2DW_PART_PRESETS_DIR

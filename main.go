@@ -86,13 +86,14 @@ func main() {
 	}
 	bg, theme := startTheme.nativeWindow()
 	winOpts := &windows.Options{Theme: theme}
-	if editorFlag {
+	switch app.AppMode() {
+	case "editor":
 		title = "L2DW-Wails - 模型编辑器"
 		width, height = 1400, 900
-	} else if actorFlag {
+	case "actor":
 		title = "L2DW-Wails - 表情编辑器"
 		width, height = 1200, 800
-	} else if motionFlag {
+	case "motion":
 		title = "L2DW-Wails - 动作编辑器"
 		width, height = 1600, 900
 	}

@@ -24,6 +24,7 @@ func TestLocalAssetHTTP(t *testing.T) {
 	}{
 		{"model.json", "application/json", []byte(`{"model":"model.moc","textures":["texture.png"]}`)},
 		{"motion.motion3.json", "application/json", []byte(`{"Version":3,"Meta":{"Duration":1}}`)},
+		{"目录 100%20/50%off.json", "application/json", []byte(`{"percent":"100%20/50%off"}`)},
 		{"model.moc", "", []byte{0, 1, 2, 3, 255}},
 		{"model.moc3", "", []byte{0, 3, 2, 1, 255}},
 	}
@@ -78,8 +79,8 @@ func TestLocalAssetHTTP(t *testing.T) {
 		if err := os.Chtimes(path, modified, modified); err != nil {
 			t.Fatal(err)
 		}
-		// Same /abs_files/<absolute path> URL as frontend/src/path_utils.ts.
-		url := "/abs_files/" + filepath.ToSlash(path)
+		// Same /abs_files/<absolute path> URL as frontend/src/path_utils.ts, with literal '%' escaped once for HTTP.
+		url := "/abs_files/" + strings.ReplaceAll(filepath.ToSlash(path), "%", "%25")
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			t.Run(f.name+"/"+method, func(t *testing.T) {
 				res, body := request(t, method, url, nil)
@@ -114,8 +115,8 @@ func TestLocalAssetHTTP(t *testing.T) {
 			status              int
 		}{
 			{"missing-file", "/abs_files/" + filepath.ToSlash(filepath.Join(dir, "missing.png")), "404 page not found\n", http.StatusNotFound},
+			{"missing-percent-file", "/abs_files/" + filepath.ToSlash(filepath.Join(dir, "missing%25file.png")), "404 page not found\n", http.StatusNotFound},
 			{"missing-path", "/abs_files/", "missing path\n", http.StatusBadRequest},
-			{"bad-escape", "/abs_files/bad%25path", "bad path\n", http.StatusBadRequest},
 			{"wrong-route", "/other", "404 page not found\n", http.StatusNotFound},
 		} {
 			t.Run(tc.name+"/"+method, func(t *testing.T) {

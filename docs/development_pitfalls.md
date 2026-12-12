@@ -13,6 +13,7 @@
 ## Wails 与构建
 
 - **Go-only 方法不要导出到 Wails 绑定**：`Bind` 中的 App 会暴露所有导出方法。资产 handler 使用非导出的 `serveFile`；否则 `net/http.Request` 会连带生成 multipart/TLS 等模型，Wails 2.10.1 的 `FileHeader[]` 转换表达式会触发 `TS1011`。不要修补生成物或忽略类型，使用 `npm run check:bindings` 干净生成并检查原始绑定；步骤见 [构建回归](BUILD_CHECKS.md)。
+- **Wails Windows 文件对话框的 `DefaultDirectory` 必须存在**：传入已删除或断开的目录会让底层 COM `SHCreateItemFromParsingName` 失败并阻止对话框弹出；所有打开/保存对话框选项应复用 `app.go` 的 `existingDir` 校验后再赋值。
 
 ## Live2D 与资源
 

@@ -97,6 +97,7 @@ export function useNumberInput(options: NumberInputOptions, update: (value: numb
   function onCompositionEnd(event: CompositionEvent) {
     composing.value = false
     onInput(event)
+    if (!focused.value) void onBlur()
   }
 
   function onWheel(event: WheelEvent) {

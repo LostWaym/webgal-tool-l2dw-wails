@@ -160,7 +160,7 @@ export async function modifyExpFiles(
 }
 
 /** 对单个 .exp.json 文本做改动，返回新文本。 */
-function applyExpChange(txt: string, op: ExpressionModifyOp): string {
+export function applyExpChange(txt: string, op: ExpressionModifyOp): string {
   const data = JSON.parse(txt) as Record<string, any>
   const params: ExpParam[] = Array.isArray(data.params) ? (data.params as ExpParam[]) : []
   const nextParams = mutateExpParams(params, op)
@@ -241,14 +241,22 @@ function rebuildExpJson(originalTxt: string, obj: Record<string, any>): string {
     .join('\n')
 
   let result = segments.beforeFirst
+  let hasParams = false
   for (let i = 0; i < segments.keys.length; i++) {
     const k = segments.keys[i]
     const raw = segments.rawValues[i]
     const head = i === 0
       ? JSON.stringify(k) + ':'
       : ',' + indent + JSON.stringify(k) + ':'
+    if (k === 'params') hasParams = true
     const value = k === 'params' ? paramsText : raw
     result += head + value
+  }
+  if (!hasParams && Array.isArray(obj.params) && obj.params.length > 0) {
+    const head = segments.keys.length === 0
+      ? '"params":'
+      : ',' + indent + '"params":'
+    result += head + paramsText
   }
   result += segments.afterLast
   return result
@@ -353,20 +361,23 @@ function skipTopLevelValue(body: string, idx: number): number {
     return body.length
   }
   if (c === '{' || c === '[') {
-    const close = c === '{' ? '}' : ']'
-    let depth = 1
+    const stack: string[] = [c === '{' ? '}' : ']']
     let i = idx + 1
-    while (i < body.length && depth > 0) {
+    while (i < body.length && stack.length > 0) {
       const cc = body[i]
       if (cc === '"') {
         i = skipTopLevelValue(body, i)
         continue
       }
-      if (cc === '{' || cc === '[') depth++
-      else if (cc === close) depth--
+      if (cc === '{') stack.push('}')
+      else if (cc === '[') stack.push(']')
+      else if (cc === '}' || cc === ']') {
+        if (stack[stack.length - 1] !== cc) return idx
+        stack.pop()
+      }
       i++
     }
-    return i
+    return stack.length === 0 ? i : idx
   }
   // number / true / false / null
   let i = idx

@@ -35,7 +35,8 @@ function onRightDrag(dx: number) {
 }
 
 function onApplyParams(params: Array<{ id: string; val: number; calc: ParamCalc }>, modelId?: string) {
-  stageRef.value?.applyParameters(params, modelId)
+  if (modelId && store.selectedModelId !== modelId) return
+  stageRef.value?.applyParameters(params, modelId ?? store.selectedModelId ?? undefined)
 }
 </script>
 

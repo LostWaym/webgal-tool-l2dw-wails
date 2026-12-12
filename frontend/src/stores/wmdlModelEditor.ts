@@ -25,8 +25,19 @@ function wmdlSnapshot(config: WmdlConfig): string {
 function modelEditsSnapshot(model: WmdlModelItem): string {
   const overrides = (entries: InitParamEntry[]) => entries.filter(p => p.override !== undefined)
     .map(p => ({ id: p.id, override: p.override }))
-  return JSON.stringify({ motions: serializeMotionGroups(model), expressions: model.expressions,
-    params: overrides(model.initParams), parts: overrides(model.initOpacities) })
+  return JSON.stringify({
+    motions: serializeMotionGroups(model),
+    expressions: model.expressions,
+    params: model.isMoc3 ? [] : overrides(model.initParams),
+    parts: model.isMoc3 ? [] : overrides(model.initOpacities),
+  })
+}
+
+function makeUniqueMotionName(baseName: string, usedNames: Set<string>): string {
+  if (!usedNames.has(baseName)) return baseName
+  let idx = 2
+  while (usedNames.has(`${baseName}_${idx}`)) idx++
+  return `${baseName}_${idx}`
 }
 
 function motionGroups(model: WmdlModelItem): Record<string, any> {
@@ -119,16 +130,18 @@ export const useWmdlModelEditorStore = defineStore('wmdlModelEditor', {
     },
     /** Add a new model by prompting the user to pick a file. */
     async addModel(): Promise<WmdlModelItem | null> {
+      const targetWmdl = this.currentWmdl
       const jsonPath = await choosePath(() => PickLive2DModel())
-      if (!jsonPath) return null
+      if (!jsonPath || this.currentWmdl !== targetWmdl) return null
+
+      const rawJsonObject = await readRawJsonObject(jsonPath)
+      if (this.currentWmdl !== targetWmdl) return null
+      if (!rawJsonObject) throw new Error(`无法读取模型描述：${jsonPath}`)
 
       const id = crypto.randomUUID()
-
       const base = this.currentWmdl.wmdlFilePath ? pathDirname(this.currentWmdl.wmdlFilePath) : ''
       const modelRelativePath = pathRelative(base, jsonPath)
       const name = deriveNameFromPath(jsonPath)
-
-      const rawJsonObject = await readRawJsonObject(jsonPath)
       const isMoc3 = detectModelTypeFromJson(rawJsonObject)
 
       const item: WmdlModelItem = {
@@ -427,7 +440,9 @@ export const useWmdlModelEditorStore = defineStore('wmdlModelEditor', {
       const modelDir = pathDirname(m.jsonAbsPath)
       const relPath = pathRelative(modelDir, path)
       if (m.motions.some((it) => it.path === relPath)) return
-      m.motions = sortByName([...m.motions, { name, path: relPath }])
+      const usedNames = new Set([...m.motions.map((it) => it.name), ...Object.keys(motionGroups(m))])
+      const uniqueName = makeUniqueMotionName(name, usedNames)
+      m.motions = sortByName([...m.motions, { name: uniqueName, path: relPath }])
     },
 
     /** Append a single expression entry to the selected model. */
@@ -446,12 +461,15 @@ export const useWmdlModelEditorStore = defineStore('wmdlModelEditor', {
       if (!m) return
       const modelDir = pathDirname(m.jsonAbsPath)
       const existing = new Set(m.motions.map((it) => it.path))
+      const usedNames = new Set([...m.motions.map((it) => it.name), ...Object.keys(motionGroups(m))])
       const next = [...m.motions]
       for (const it of items) {
         const relPath = pathRelative(modelDir, it.path)
         if (existing.has(relPath)) continue
         existing.add(relPath)
-        next.push({ name: it.name, path: relPath })
+        const uniqueName = makeUniqueMotionName(it.name, usedNames)
+        usedNames.add(uniqueName)
+        next.push({ name: uniqueName, path: relPath })
       }
       m.motions = sortByName(next)
     },
@@ -526,9 +544,11 @@ export const useWmdlModelEditorStore = defineStore('wmdlModelEditor', {
     removeMotion(name: string, path: string): void {
       const m = this.selectedModel
       if (!m || !m.motions.some((it) => it.name === name && it.path === path)) return
-      m.motionGroups = deepClone(motionGroups(m))
-      delete m.motionGroups[name]
       m.motions = m.motions.filter((it) => !(it.name === name && it.path === path))
+      if (!m.motions.some((it) => it.name === name)) {
+        m.motionGroups = deepClone(motionGroups(m))
+        delete m.motionGroups[name]
+      }
     },
 
     /** Remove a single expression. Matches both `name` and `path` to avoid deleting a same-named entry. */
@@ -605,8 +625,7 @@ export const useWmdlModelEditorStore = defineStore('wmdlModelEditor', {
       const content = JSON.stringify(obj, null, 2)
       await SaveModelJsonFile(item.jsonAbsPath, content)
       item.motionGroups = item.isMoc3 ? obj.FileReferences.Motions : obj.motions
-      this.savedModelSnapshots[item.id] = modelEditsSnapshot(item.isMoc3
-        ? { ...item, initParams: [], initOpacities: [] } : item)
+      this.savedModelSnapshots[item.id] = modelEditsSnapshot(item)
       return { path: item.jsonAbsPath }
     },
 
@@ -626,15 +645,23 @@ export const useWmdlModelEditorStore = defineStore('wmdlModelEditor', {
     async saveModelJsonAs(modelId: string): Promise<{ path: string } | null> {
       const item = this.currentWmdl.models.find((m) => m.id === modelId)
       if (!item) return null
+      if (this.loadingModelIds.includes(modelId)) throw new Error('模型正在加载，请等待加载完成后再保存模型 JSON')
+      if (this.loadErrors[modelId]) throw new Error('模型加载失败，请先更改路径修复后再保存模型 JSON')
       const newPath = await choosePath(() => SaveModelJsonFileDialog(item.jsonAbsPath))
       if (!newPath) return null
+      if (!this.currentWmdl.models.includes(item)) return null
+      if (this.loadingModelIds.includes(modelId)) throw new Error('模型正在加载，请等待加载完成后再保存模型 JSON')
+      if (this.loadErrors[modelId]) throw new Error('模型加载失败，请先更改路径修复后再保存模型 JSON')
       const obj = this.serializeModelToJson(item)
       const content = JSON.stringify(obj, null, 2)
       await SaveModelJsonFile(newPath, content)
+      if (!this.currentWmdl.models.includes(item)) return { path: newPath }
       item.jsonAbsPath = newPath
       item.rawJsonObject = obj
+      item.motionGroups = item.isMoc3 ? obj.FileReferences.Motions : obj.motions
       const base = this.currentWmdl.wmdlFilePath ? pathDirname(this.currentWmdl.wmdlFilePath) : ''
       item.modelRelativePath = pathRelative(base, newPath)
+      this.savedModelSnapshots[item.id] = modelEditsSnapshot(item)
       return { path: newPath }
     },
   },

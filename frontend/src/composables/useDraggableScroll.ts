@@ -134,11 +134,12 @@ export function useDraggableScroll(options: DraggableScrollOptions = {}) {
     clickCleanupTimer = null
   }
 
-  function onMouseUp(e: MouseEvent) {
-    if (e.button !== 0) return
+  function onMouseUp(e: MouseEvent | Event) {
+    if (e instanceof MouseEvent && e.button !== 0) return
     isDragging.value = false
     document.removeEventListener('mousemove', onMouseMove)
     document.removeEventListener('mouseup', onMouseUp)
+    window.removeEventListener('blur', onMouseUp)
     clickCleanupTimer = setTimeout(clearClickCapture, 0)
 
     velocity.x *= INERTIA_MULTIPLIER
@@ -156,6 +157,7 @@ export function useDraggableScroll(options: DraggableScrollOptions = {}) {
     clearClickCapture()
     document.removeEventListener('mousemove', onMouseMove)
     document.removeEventListener('mouseup', onMouseUp)
+    window.removeEventListener('blur', onMouseUp)
   })
 
   return {
@@ -183,6 +185,7 @@ export function useDraggableScroll(options: DraggableScrollOptions = {}) {
         lastMoveY = e.clientY
         document.addEventListener('mousemove', onMouseMove)
         document.addEventListener('mouseup', onMouseUp)
+        window.addEventListener('blur', onMouseUp)
       },
     },
   }

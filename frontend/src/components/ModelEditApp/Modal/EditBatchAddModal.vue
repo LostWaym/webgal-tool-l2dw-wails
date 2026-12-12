@@ -70,11 +70,11 @@ function toggleNode(node: string) {
  */
 function deriveNodesFromFolder(f: string): string[] {
   if (!f) return []
-  // 剥掉根（盘符/UNC/POSIX 根）再切分节点，避免把 `E:` 之类当作节点
+  // 剥掉根（盘符/UNC 共享根/POSIX 根）再切分节点，避免把盘符或主机共享名当作节点
   const stripped = f
     .replace(/^[A-Za-z]:[\\/]*/, '')
-    .replace(/^[\/\\]+/, '')
-    .replace(/^\/\/[^\/]+\/[^\/]+\//, '')
+    .replace(/^(?:\/\/|\\\\)[^\\/]+[\\/]+[^\\/]+(?:[\\/]+|$)/, '')
+    .replace(/^[\\/]+/, '')
   return stripped.split(/[\\/]+/).filter((s) => s.length > 0)
 }
 

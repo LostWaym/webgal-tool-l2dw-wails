@@ -29,37 +29,43 @@ const previewRef = ref<InstanceType<typeof Live2dPreview> | null>(null)
 /** 单调递增的加载版本号，用于取消过期的轮询 / populate 任务。 */
 let loadToken = 0
 
-/** 等 Live2dPreview 加载完，把子模型写入 editRuntime 并触发 store.populate*。 */
+/** Live2dPreview 加载完成后，把子模型写入 editRuntime 并触发 store.populate*。 */
 async function syncRuntimeAndPopulate() {
   const cfg = store.currentWmdl
+  const token = ++loadToken
   if (!cfg?.models?.length) {
     editRuntime.live2dModels = new Map()
     return
   }
-  const token = ++loadToken
-  // 轮询等待 Live2dPreview 完成加载（最多 ~4s）
-  for (let i = 0; i < 80; i++) {
+  const models = previewRef.value?.getLoadedModels() ?? []
+  if (models.length !== cfg.models.length) return
+  const map = new Map<string, Live2DModel>()
+  cfg.models.forEach((item, idx) => map.set(item.id, models[idx]))
+  editRuntime.live2dModels = map
+  for (const item of cfg.models) {
+    await store.populateMotionsExps(item.id)
     if (token !== loadToken) return
-    const models = previewRef.value?.getLoadedModels() ?? []
-    if (models.length === cfg.models.length) {
-      const map = new Map<string, Live2DModel>()
-      cfg.models.forEach((item, idx) => map.set(item.id, models[idx]))
-      editRuntime.live2dModels = map
-      for (const item of cfg.models) {
-        await store.populateMotionsExps(item.id)
-        await store.populateInitValues(item.id)
-        if (token !== loadToken) return
-      }
-      return
-    }
-    await new Promise((r) => setTimeout(r, 50))
+    await store.populateInitValues(item.id)
+    if (token !== loadToken) return
   }
 }
 
+function onPreviewLoaded() {
+  void syncRuntimeAndPopulate()
+}
+
+function onPreviewLoadError() {
+  loadToken++
+  editRuntime.live2dModels = new Map()
+}
+
 watch(
-  () => store.currentWmdl.models.length,
+  () => store.currentWmdl.models.map((m) => `${m.id}:${m.jsonAbsPath}`).join('|'),
   () => {
-    void syncRuntimeAndPopulate()
+    loadToken++
+    if (!store.currentWmdl.models.length) {
+      editRuntime.live2dModels = new Map()
+    }
   },
   { immediate: true },
 )
@@ -78,7 +84,12 @@ defineExpose({
 
 <template>
   <div class="actor-stage">
-    <Live2dPreview ref="previewRef" :wmdl-config="store.currentWmdl" />
+    <Live2dPreview
+      ref="previewRef"
+      :wmdl-config="store.currentWmdl"
+      @loaded="onPreviewLoaded"
+      @load-error="onPreviewLoadError"
+    />
   </div>
 </template>
 

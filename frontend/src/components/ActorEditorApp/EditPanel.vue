@@ -54,8 +54,8 @@ const physicsIdSet = ref<Set<string>>(new Set())
 
 function refreshPhysicsIds() {
   const next = new Set(listPhysicsOutputIds(store.selectedModelId))
-  // 仅在集合规模变化时赋值，避免无谓的响应式更新
-  if (next.size !== physicsIdSet.value.size) {
+  const cur = physicsIdSet.value
+  if (next.size !== cur.size || [...next].some((id) => !cur.has(id))) {
     physicsIdSet.value = next
   }
 }
@@ -92,7 +92,12 @@ const compress = ref(false)
 
 const selectedModel = computed(() => store.selectedModel)
 const samplingMotion = ref(false)
-watch(() => store.selectedModelId, () => { samplingMotion.value = false })
+let expressionReqSeq = 0
+watch(() => store.selectedModelId, () => {
+  samplingMotion.value = false
+  expressionReqSeq++
+  refreshPhysicsIds()
+})
 const expressions = computed(() => store.selectedModel?.expressions ?? [])
 const hasSelection = computed(() => !!store.selectedModelId)
 const isMoc3 = computed(() => store.selectedModel?.isMoc3 === true)
@@ -152,15 +157,19 @@ function buildApplyEntry(entry: { id: string; value: number; override?: number; 
 async function onExpressionClick(item: { name: string; path: string }) {
   const m = selectedModel.value
   if (!m) return
+  const modelId = m.id
+  const reqSeq = ++expressionReqSeq
 
   const absPath = pathCombine(pathDirname(m.jsonAbsPath), item.path)
   let result
   try {
     result = await readExpressionFile(absPath)
   } catch (e: any) {
+    if (reqSeq !== expressionReqSeq || store.selectedModelId !== modelId) return
     msg.error(`读取表情失败：${e?.message ?? e}`)
     return
   }
+  if (reqSeq !== expressionReqSeq || store.selectedModelId !== modelId || selectedModel.value !== m) return
 
   // Step 1: 重置快照到默认值（calc='set'，清 override）
   for (const entry of m.initParams) {
@@ -170,6 +179,7 @@ async function onExpressionClick(item: { name: string; path: string }) {
   emit(
     'apply-params',
     m.initParams.map((p) => buildApplyEntry(p)),
+    modelId,
   )
 
   // Step 2: 应用表情，把 calc 同步到 range；缺省/none 不写入舞台但 range 标 add。
@@ -180,7 +190,7 @@ async function onExpressionClick(item: { name: string; path: string }) {
     entry.calc = toRangeCalc(s.calc)
     entry.override = s.val
     if (s.calc !== 'none') {
-      emit('apply-params', [buildApplyEntry(entry)])
+      emit('apply-params', [buildApplyEntry(entry)], modelId)
     }
   }
 
@@ -198,9 +208,9 @@ function onParamChange(id: string, value: number) {
   entry.override = value
 
   // Step 1: 先 set 回默认值，消除之前 calc 叠加的残余
-  emit('apply-params', [{ id, val: entry.value, calc: 'set' }])
+  emit('apply-params', [{ id, val: entry.value, calc: 'set' }], m.id)
   // Step 2: 按当前 calc 叠加目标值
-  emit('apply-params', [buildApplyEntry(entry)])
+  emit('apply-params', [buildApplyEntry(entry)], m.id)
 }
 
 function onParamReset(id: string) {
@@ -211,7 +221,7 @@ function onParamReset(id: string) {
   if (!entry) return
   delete entry.override
   entry.calc = 'set'
-  emit('apply-params', [buildApplyEntry(entry)])
+  emit('apply-params', [buildApplyEntry(entry)], m.id)
 }
 
 function onResetAllParams() {
@@ -222,7 +232,7 @@ function onResetAllParams() {
     delete entry.override
     entry.calc = 'set'
   }
-  emit('apply-params', m.initParams.filter((p) => !isPhysicsParam(p.id)).map((p) => buildApplyEntry(p)))
+  emit('apply-params', m.initParams.filter((p) => !isPhysicsParam(p.id)).map((p) => buildApplyEntry(p)), m.id)
   msg.success('已重置所有参数')
 }
 
@@ -264,10 +274,10 @@ function onCalcTypeChange(id: string, calc: ParamCalc) {
   if (!entry) return
   entry.calc = calc
   // Step 1: 先 set 回默认值，消除之前 calc 叠加的残余
-  emit('apply-params', [{ id, val: entry.value, calc: 'set' }])
+  emit('apply-params', [{ id, val: entry.value, calc: 'set' }], m.id)
   // Step 2: 按新 calc 立即用当前值重新合成一次，让用户能在舞台上看区别
   const val = entry.override !== undefined ? entry.override : entry.value
-  emit('apply-params', [{ id, val, calc }])
+  emit('apply-params', [{ id, val, calc }], m.id)
 }
 
 function onOpenExport() {

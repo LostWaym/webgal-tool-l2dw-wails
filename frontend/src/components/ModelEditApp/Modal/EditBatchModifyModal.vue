@@ -55,6 +55,7 @@ const busy = ref(false)
 const errorMsg = ref<string>('')
 const failures = ref<BatchModifyFailed[]>([])
 const resultSummary = ref('')
+let opSequence = 0
 const paramCandidates = computed(() => [...new Set(store.currentWmdl.models.flatMap(model =>
   model.initParams.map(param => param.id)))].sort())
 const scanSubfolders = ref(true)
@@ -116,6 +117,8 @@ const confirmDisabled = computed(() => {
 watch(
   () => [modal.state.visible, modal.state.kind] as const,
   ([visible]) => {
+    opSequence++
+    busy.value = false
     if (visible) {
       mode.value = 'file'
       filePath.value = ''
@@ -136,56 +139,72 @@ watch(
 
 async function pickSingleFile() {
   if (busy.value) return
+  const sequence = ++opSequence
+  const kind = modal.state.kind
   busy.value = true
   errorMsg.value = ''
   failures.value = []
   resultSummary.value = ''
   try {
     const picked =
-      await choosePath(() => modal.state.kind === 'motion' ? PickMotionFile() : PickExpressionFile())
+      await choosePath(() => kind === 'motion' ? PickMotionFile() : PickExpressionFile())
+    if (sequence !== opSequence || !modal.state.visible || modal.state.kind !== kind) return
     if (!picked) return
     filePath.value = picked
   } catch (e: any) {
+    if (sequence !== opSequence) return
     console.error('pick file failed', e)
     errorMsg.value = String(e?.message ?? e)
   } finally {
-    busy.value = false
+    if (sequence === opSequence) busy.value = false
   }
 }
 
 async function pickFolder() {
   if (busy.value) return
+  const sequence = ++opSequence
+  const kind = modal.state.kind
   busy.value = true
   errorMsg.value = ''
+  let pickedDir = ''
   try {
-    const dir = await choosePath(() => PickDirectory(modal.state.kind), 'directory')
-    if (!dir) { busy.value = false; return }
+    const dir = await choosePath(() => PickDirectory(kind), 'directory')
+    if (sequence !== opSequence || !modal.state.visible || modal.state.kind !== kind) return
+    if (!dir) return
+    pickedDir = dir
     folder.value = dir
   } catch (e: any) {
+    if (sequence !== opSequence) return
     console.error('pick folder failed', e)
     errorMsg.value = String(e?.message ?? e)
-    busy.value = false
     return
+  } finally {
+    if (sequence === opSequence) busy.value = false
   }
-  busy.value = false
-  await doScan(folder.value)
+  if (pickedDir && sequence === opSequence) {
+    await doScan(pickedDir)
+  }
 }
 
 async function doScan(dir: string) {
   if (!dir || busy.value) return
+  const sequence = ++opSequence
+  const kind = modal.state.kind
   busy.value = true
   errorMsg.value = ''
   try {
     const list = await store.scanDirectory(dir, '', scanSubfolders.value)
+    if (sequence !== opSequence || !modal.state.visible || modal.state.kind !== kind) return
     entries.value = list
     selected.value = new Set(
-      list.filter((e) => e.kind === modal.state.kind).map((e) => e.absPath),
+      list.filter((e) => e.kind === kind).map((e) => e.absPath),
     )
   } catch (e: any) {
+    if (sequence !== opSequence) return
     console.error('scan failed', e)
     errorMsg.value = String(e?.message ?? e)
   } finally {
-    busy.value = false
+    if (sequence === opSequence) busy.value = false
   }
 }
 
@@ -209,6 +228,8 @@ watch(mode, (m) => {
 
 async function onConfirm() {
   if (confirmDisabled.value) return
+  const sequence = ++opSequence
+  const kind = modal.state.kind
   const name = paramName.value.trim()
   const value = Number(paramValue.value)
 
@@ -217,40 +238,36 @@ async function onConfirm() {
   failures.value = []
   resultSummary.value = ''
   try {
-    if (modal.state.kind === 'motion') {
+    if (kind === 'motion') {
       const paths =
         mode.value === 'file'
           ? [filePath.value]
           : filteredEntries.value.filter((e) => selected.value.has(e.absPath)).map((e) => e.absPath)
-      if (paths.length === 0) {
-        busy.value = false
-        return
-      }
+      if (paths.length === 0) return
       const res = await modifyMtnFiles(paths, {
         paramName: name,
         paramValue: value,
         action: action.value as 'set' | 'remove',
       })
+      if (sequence !== opSequence) return
       finishWithResult(res)
     } else {
       const paths =
         mode.value === 'file'
           ? [filePath.value]
           : filteredEntries.value.filter((e) => selected.value.has(e.absPath)).map((e) => e.absPath)
-      if (paths.length === 0) {
-        busy.value = false
-        return
-      }
+      if (paths.length === 0) return
       const res = await modifyExpFiles(paths, {
         calc: calc.value,
         paramName: name,
         paramValue: value,
         action: action.value,
       })
+      if (sequence !== opSequence) return
       finishWithResult(res)
     }
   } finally {
-    busy.value = false
+    if (sequence === opSequence) busy.value = false
   }
 }
 

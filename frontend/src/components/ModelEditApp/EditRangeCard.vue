@@ -95,7 +95,7 @@ const fillRatio = computed(() => {
 })
 
 function onPointerDown(e: PointerEvent) {
-  if (props.disabled) return
+  if (props.disabled || e.button !== 0) return
   e.preventDefault()
   isDragging.value = true
   dragPointerId = e.pointerId
@@ -105,7 +105,7 @@ function onPointerDown(e: PointerEvent) {
 }
 
 function onPointerMove(e: PointerEvent) {
-  if (!isDragging.value) return
+  if (!isDragging.value || e.pointerId !== dragPointerId) return
   if (!trackEl.value) return
   const rect = trackEl.value.getBoundingClientRect()
   if (rect.width <= 0) return
@@ -117,7 +117,7 @@ function onPointerMove(e: PointerEvent) {
 }
 
 function onPointerUp(e: PointerEvent) {
-  if (!isDragging.value) return
+  if (!isDragging.value || e.pointerId !== dragPointerId) return
   isDragging.value = false
   try {
     trackEl.value?.releasePointerCapture(e.pointerId)

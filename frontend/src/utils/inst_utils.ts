@@ -49,11 +49,11 @@ export function createEmptyInst(): Inst {
 }
 
 export function parseInst(line: string): Inst {
-  const sentence: ISentence = sharedParser.parse(line, 'a', 'a').sentenceList[0];
+  const sentence: ISentence | undefined = sharedParser.parse(line, 'a', 'a').sentenceList[0];
   const inst: Inst = {
-    commandRaw: sentence.commandRaw,
-    content: sentence.content,
-    args: sentence.args.map((a) => ({
+    commandRaw: sentence?.commandRaw ?? '',
+    content: sentence?.content ?? '',
+    args: (sentence?.args ?? []).map((a) => ({
       key: a.key,
       value: typeof a.value === 'string' ? unquote(a.value) : a.value,
     })),
@@ -120,9 +120,19 @@ function formatArg(a: InstArg): string {
   return `-${a.key}=${quoteIfNeeded(v)}`;
 }
 
+function isJsonContainer(value: string): boolean {
+  if (!value.startsWith('{') && !value.startsWith('[')) return false;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed !== null && typeof parsed === 'object';
+  } catch {
+    return false;
+  }
+}
+
 function quoteIfNeeded(value: string): string {
-  // JSON 对象/数组：原文输出，不加引号不转义
-  if (value.startsWith('{') || value.startsWith('[')) return value;
+  // 合法 JSON 对象/数组：原文输出，不加引号不转义
+  if (isJsonContainer(value)) return value;
   // 必须加引号：包含空格 / 等号 / 分号 / 包含引号本身
   if (/[\s=;"]/.test(value)) {
     return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
